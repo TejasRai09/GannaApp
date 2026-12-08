@@ -283,7 +283,7 @@ const AppContent: React.FC = () => {
         return () => { cancelled = true; };
     }, [token, currentUser]);
 
-    // Auto-populate available stock from the most recent yard balance entry on or before currentDate
+    // Auto-populate available stock from the yard balance for the run date itself, when the file has one
     useEffect(() => {
         if (!yardBalanceData?.data?.length || !currentDate) return;
         const target = new Date(currentDate + 'T00:00:00.000Z');
