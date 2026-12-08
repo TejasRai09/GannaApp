@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { X, CheckCircle, AlertTriangle, UploadCloud, Trash2, RefreshCw, FileText, Map as MapIcon, Database, Edit, PlusSquare } from 'lucide-react';
 import type { StoredData, YardBalanceRow } from '../types';
+import { isPadIndent } from '../services/indentPadParser';
 import type { DataType } from '../App';
 
 interface DataManagerModalProps {
@@ -178,7 +179,7 @@ export const DataManagerModal: React.FC<DataManagerModalProps> = ({
                         label="Indent File" 
                         icon={<FileText size={20} />} 
                         isLoaded={!!indentData}
-                        details={indentData ? `${indentData.data.length} records • ${indentData.fileName}` : 'Required for calculation'}
+                        details={indentData ? `${indentData.data.length} records • ${indentData.fileName}${isPadIndent(indentData.data) ? ' • Daily Indent Pad' : ''}` : 'Indent export, or the Daily Indent Pad saved as CSV'}
                         onReplace={() => indentInputRef.current?.click()}
                         onDelete={() => onDeleteData('indent')}
                         onEdit={() => onEdit('indent')}

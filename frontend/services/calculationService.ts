@@ -23,6 +23,7 @@ import type {
 import { parseDate, addDays, isSameDay, formatDateGB } from './dateUtils';
 import { getBandResult, getOverallBand, getWeekOfSeason, getPhase, type BandPhase } from './bandService';
 import { blendedMaturity } from './mlMaturityService';
+import { nowcastRates } from './nowcastMaturity';
 
 
 /**
@@ -692,13 +693,31 @@ export const calculateRecommendedIndents = (inputs: CalculationInputs): Calculat
         for (const [k, v] of raw) mlShare.set(k, sum > 0 ? v / sum : 0);
     }
 
+    // Refuse rather than guess. With no recent orders the regression fell back
+    // to its training medians (about 111% delivered) and on 17 November 2026
+    // that under-ordered by 28,000 qtl without any warning.
+    const recentFrom = addDays(currentDate, -21).getTime();
+    if (!nIndents.some(i => i.raisedFor.getTime() >= recentFrom && i.raisedFor.getTime() < currentDate.getTime())) {
+        throw new Error('The indent file has no orders for the last three weeks, so there is nothing to learn the arrival rate from. Check that the latest indent file is uploaded and that its dates read correctly.');
+    }
+    const useNowcast = inputs.maturityMethod === 'nowcast';
+    const nowcast = useNowcast
+        ? nowcastRates(nIndents, nPurchases, currentDate, id => isGateMap.get(id) || false, plantStartDate)
+        : null;
+    if (nowcast && nowcast.gate === null && nowcast.centre === null) {
+        throw new Error('None of the last two weeks of orders has any arrivals in the purchase file yet, so the arrival rate cannot be measured. Check that the latest purchase file is uploaded.');
+    }
+    if (!useNowcast && mlLagPlantRecent === null) {
+        throw new Error('No finished orders were found in the files for the week the arrival rate is learned from. Check that the indent and purchase files cover the last two weeks and that their dates read correctly.');
+    }
+
     const tableData: IndentResultRow[] = indentCalculationBreakdown.map(row => {
         // Excel-exact value: computed per RAW centre (no mapping) and summed for cluster
         // rows — matches what the Excel sheet actually shows for these centres.
         const dWeightIndent = excelByDisplay.get(row.centreId) ?? row.finalIndent;
 
         // ML layer: per-centre expected maturity for the T+3 delivery
-        const { maturity: mlMaturity, mlPrediction } = blendedMaturity({
+        const model = blendedMaturity({
             deliveryDate: t_plus_3,
             plantStartDate,
             isGate: isGateMap.get(row.centreId) || false,
@@ -707,6 +726,11 @@ export const calculateRecommendedIndents = (inputs: CalculationInputs): Calculat
             lagCentreLong: mlLagCentreLong.get(row.centreId) ?? null,
             lagPlantRecent: mlLagPlantRecent,
         });
+        const groupRate = nowcast ? ((isGateMap.get(row.centreId) || false) ? nowcast.gate : nowcast.centre) : null;
+        const mlMaturity = nowcast
+            ? (nowcast.byCentre.get(row.centreId) ?? groupRate ?? model.maturity)
+            : model.maturity;
+        const mlPrediction = model.mlPrediction;
         // ML recommendation: GROSS steady-state policy (matches how the mill orders).
         // Order = centre's requirement / predicted delivery-rate, every day. If farmers
         // deliver 85% of orders, order 1/0.85 = 118% of the need — "indent more than we

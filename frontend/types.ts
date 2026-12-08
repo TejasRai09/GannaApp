@@ -155,6 +155,14 @@ export interface CalculationInputs {
     dweightFallbackThreshold?: number;
     /** How a gate centre is recognised in its name. Was the literal 'GATE'. */
     gateMatchPattern?: string;
+    /**
+     * How each centre's arrival rate is estimated.
+     *  'nowcast' reads it from the last two weeks of orders, including ones
+     *            still arriving; tested on the plant team's decided indent.
+     *  'model'   the earlier regression on finished orders (slip data).
+     * Defaults to 'model'.
+     */
+    maturityMethod?: 'model' | 'nowcast';
 }
 
 

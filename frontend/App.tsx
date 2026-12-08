@@ -29,6 +29,7 @@ import { createTicket, fetchAllTickets, fetchMyOrgTickets, updateTicketStatus } 
 import type { Bonding, Indent, Purchase, CalculationRun, StoredData, User, SupportTicket, SupportTicketStatus, CalculationInputs, Constraint, YardBalanceRow } from './types';
 import { generateId } from './utils/utils';
 import { isSameDay, parseDate, addDays } from './services/dateUtils';
+import { parseIndentPad, isPadIndent } from './services/indentPadParser';
 
 export type Page = 'home' | 'login' | 'signup' | 'dashboard' | 'calculator' | 'history' | 'help' | 'superadmin' | 'team' | 'pricing' | 'branding' | 'variance' | 'audit';
 export type DataType = 'bonding' | 'indent' | 'purchase';
@@ -479,6 +480,30 @@ const AppContent: React.FC = () => {
             setError("Your role can view the numbers but not run a calculation.");
             return;
         }
+        // Refuse to run on files that stop short of yesterday. On old arrivals
+        // the app reads too little cane turning up and over-orders: the run for
+        // 26 November 2026 was made on files four days old and recommended
+        // 1,80,908 qtl for a requirement of 86,665.
+        {
+            const runDay = new Date(currentDate + 'T00:00:00.000Z');
+            const needUpTo = addDays(runDay, -1);
+            const latest = (rows: any[], key: string): Date | null => {
+                let m: Date | null = null;
+                for (const r of rows) { const d = parseDate(r?.[key]); if (d && (!m || d.getTime() > m.getTime())) m = d; }
+                return m;
+            };
+            const fmt = (d: Date | null) => d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : 'no date';
+            const lastPurchase = latest(purchaseData.data, 'Purchase Date');
+            const lastIndent = latest(indentData.data, 'Indent Date');
+            if (!lastPurchase || lastPurchase.getTime() < needUpTo.getTime()) {
+                setError(`The purchase file only reaches ${fmt(lastPurchase)}. A run for ${fmt(runDay)} needs arrivals up to ${fmt(needUpTo)}. Upload the latest purchase file first.`);
+                return;
+            }
+            if (!lastIndent || lastIndent.getTime() < needUpTo.getTime()) {
+                setError(`The indent file only reaches ${fmt(lastIndent)}. A run for ${fmt(runDay)} needs orders up to ${fmt(needUpTo)}. Upload the latest indent file first.`);
+                return;
+            }
+        }
 
         setError(null);
         setInfo(null);
@@ -508,6 +533,9 @@ const AppContent: React.FC = () => {
                 throughputWindowDays: orgSettings?.throughputWindowDays,
                 dweightFallbackThreshold: orgSettings?.dweightFallbackThreshold,
                 gateMatchPattern: orgSettings?.gateMatchPattern,
+                // The arrival-rate nowcast was tested on the decided indent; on the
+                // slip export the earlier method stays.
+                maturityMethod: isPadIndent(indentData.data) ? 'nowcast' : 'model',
                 ...overrideInputs // Apply overrides from simulation if any
             };
             const results = calculateRecommendedIndents(inputs);
@@ -634,7 +662,19 @@ const AppContent: React.FC = () => {
         reader.onload = async (e) => {
             try {
                 const text = e.target?.result as string;
-                const parsedData = parseFileContent(text);
+                let parsedData: any[];
+                let padNote: string | null = null;
+                const firstLine = text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0] || '';
+                if (kind === 'indent' && !/indent date/i.test(firstLine)) {
+                    // No "Indent Date" column: the Daily Indent Pad, saved from Excel as CSV.
+                    const pad = parseIndentPad(text);
+                    if (!pad) throw new Error("this is neither the indent export (with an 'Indent Date' column) nor the Daily Indent Pad saved as CSV");
+                    parsedData = pad.rows;
+                    const fmtIso = (iso: string | null) => iso ? new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '-';
+                    padNote = `Daily Indent Pad read: ${pad.centres} centres, ${fmtIso(pad.firstDate)} to ${fmtIso(pad.lastDate)}.`;
+                } else {
+                    parsedData = parseFileContent(text);
+                }
                 const storedObject: StoredData<any> = {
                     fileName: file.name,
                     lastUpdated: new Date().toISOString(),
@@ -644,6 +684,7 @@ const AppContent: React.FC = () => {
                 setter(storedObject);
                 setActiveCalculationId(null);
                 setError(null);
+                if (padNote) setInfo(padNote);
             } catch (err: any) {
                 setError(`Error parsing ${file.name}: ${err.message}`);
                 setter(null);
