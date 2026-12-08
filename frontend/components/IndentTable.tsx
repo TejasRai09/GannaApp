@@ -56,7 +56,7 @@ export const IndentTable: React.FC<IndentTableProps> = ({ results, calculationNa
             try {
                 const isGateMap = new Map<string, boolean>(
                     tableData.map(r => [r.centreId, r.isGate ?? false] as [string, boolean]));
-                await savePredictions(token, deliveryDate, tableData, isGateMap);
+                await savePredictions(token, deliveryDate, tableData, isGateMap, undefined, results.maturityMethod ?? 'model');
                 if (!cancelled) setRecordError(null);
             } catch (e: any) {
                 if (cancelled) return;

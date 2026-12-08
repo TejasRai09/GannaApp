@@ -313,6 +313,8 @@ export interface IndentCalculationBreakdownRow {
 }
 
 export interface CalculationResults {
+    /** Arrival-rate method behind indentToRaise. Absent on runs saved before 8 Dec 2026. */
+    maturityMethod?: 'model' | 'nowcast';
     dWeights: DWeights; // Global weights
     overrunPercentage: number;
     effectiveRequirement: number;

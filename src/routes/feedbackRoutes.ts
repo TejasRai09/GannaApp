@@ -63,6 +63,9 @@ router.post('/predictions', requireAuth, requireRole('auditor'), async (req: Aut
   try {
     const user = req.user!;
     const { deliveryDate, runId, rows } = req.body;
+    // Which arrival-rate method produced these numbers, so the scorecard can
+    // keep the earlier method's record apart from the improved one's.
+    const method = req.body.method === 'nowcast' ? 'nowcast' : 'model';
 
     if (!isIsoDate(deliveryDate)) {
       return res.status(400).json({ ok: false, error: 'deliveryDate must be YYYY-MM-DD' });
@@ -96,6 +99,7 @@ router.post('/predictions', requireAuth, requireRole('auditor'), async (req: Aut
         maturity,
         num(r.weekOfSeason),
         num(runId),
+        method,
       ];
     });
 
@@ -107,7 +111,7 @@ router.post('/predictions', requireAuth, requireRole('auditor'), async (req: Aut
       `INSERT INTO indent_ledger
          (org_id, delivery_date, centre_id, centre_name, is_gate,
           app_indent, app_expected_arrival, excel_indent, requirement, forecast_t3,
-          d1_weight, ml_maturity, week_of_season, run_id)
+          d1_weight, ml_maturity, week_of_season, run_id, method)
        VALUES ?
        ON DUPLICATE KEY UPDATE
          centre_name          = VALUES(centre_name),
@@ -120,7 +124,8 @@ router.post('/predictions', requireAuth, requireRole('auditor'), async (req: Aut
          d1_weight            = VALUES(d1_weight),
          ml_maturity          = VALUES(ml_maturity),
          week_of_season       = VALUES(week_of_season),
-         run_id               = VALUES(run_id)`,
+         run_id               = VALUES(run_id),
+         method               = VALUES(method)`,
       [values]
     );
 
@@ -360,6 +365,10 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
     const { from, to } = req.query;
+    // 'asran'    what the app actually said each morning, whatever the method.
+    // 'improved' the method live since 8 Dec 2026: live runs made with it, and
+    //            for days before it went live its re-run from rerun_ledger.
+    const view = req.query.view === 'improved' ? 'improved' : 'asran';
 
     if (!isIsoDate(from) || !isIsoDate(to)) {
       return res.status(400).json({ ok: false, error: 'from and to must be YYYY-MM-DD' });
@@ -400,8 +409,22 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
     const cutoffDate: string = cut?.cutoff ?? '1900-01-01';
     const settledCutoff = '?';
 
+    const cols = 'org_id, delivery_date, centre_id, centre_name, is_gate, requirement, app_indent, actual_indent, actual_arrival';
+    const source = view === 'improved'
+      ? {
+          sql: `(SELECT ${cols} FROM indent_ledger WHERE org_id = ? AND method = 'nowcast'
+                  UNION ALL
+                 SELECT ${cols} FROM rerun_ledger r
+                  WHERE r.org_id = ? AND r.method = 'nowcast'
+                    AND NOT EXISTS (SELECT 1 FROM indent_ledger l
+                                     WHERE l.org_id = r.org_id AND l.delivery_date = r.delivery_date
+                                       AND l.method = 'nowcast')) AS src`,
+          params: [user.orgId, user.orgId],
+        }
+      : { sql: 'indent_ledger', params: [] as any[] };
+
     const scope = `
-      FROM indent_ledger
+      FROM ${source.sql}
      WHERE org_id = ? AND delivery_date BETWEEN ? AND ?
        AND requirement    > 0
        AND app_indent     IS NOT NULL
@@ -423,7 +446,7 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
     // ── Day totals: the unit the verdict rests on ──
     const [byDayRaw]: any = await pool.query(
       `SELECT delivery_date, ${sums} ${scope} GROUP BY delivery_date ORDER BY delivery_date DESC`,
-      [user.orgId, from, to, cutoffDate]
+      [...source.params, user.orgId, from, to, cutoffDate]
     );
 
     const n = (v: any): number => (v === null || v === undefined ? 0 : Number(v));
@@ -486,7 +509,7 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
       `SELECT centre_id, centre_name, is_gate, ${sums} ${scope}
         GROUP BY centre_id, centre_name, is_gate
         ORDER BY SUM(requirement) DESC`,
-      [user.orgId, from, to, cutoffDate]
+      [...source.params, user.orgId, from, to, cutoffDate]
     );
 
     const byCentre = byCentreRaw.map((c: any) => {
@@ -517,12 +540,12 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
               SUM(actual_arrival IS NOT NULL)                      AS with_arrived,
               COUNT(DISTINCT CASE WHEN delivery_date > ${settledCutoff}
                                   THEN delivery_date END)          AS days_still_arriving
-         FROM indent_ledger
+         FROM ${source.sql}
         WHERE org_id = ? AND delivery_date BETWEEN ? AND ?`,
-      [cutoffDate, user.orgId, from, to]
+      [cutoffDate, ...source.params, user.orgId, from, to]
     );
 
-    res.json({ ok: true, overall: totals, byDay, byCentre, coverage: coverage[0] });
+    res.json({ ok: true, view, overall: totals, byDay, byCentre, coverage: coverage[0] });
   } catch (err) {
     console.error('GET /api/feedback/scorecard:', err);
     res.status(500).json({ ok: false, error: 'Failed to build scorecard' });

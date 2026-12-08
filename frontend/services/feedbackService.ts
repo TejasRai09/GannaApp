@@ -156,6 +156,7 @@ export const savePredictions = (
   rows: IndentResultRow[],
   isGateMap: Map<string, boolean>,
   runId?: number,
+  maturityMethod: 'model' | 'nowcast' = 'model',
 ) =>
   apiFetch<{ ok: boolean; saved: number }>('/api/feedback/predictions', {
     method: 'POST',
@@ -163,6 +164,7 @@ export const savePredictions = (
     body: JSON.stringify({
       deliveryDate: toIsoDate(deliveryDate),
       runId,
+      method: maturityMethod,
       rows: rows.map((r) => ({
         centreId: r.centreId,
         centreName: r.centreName,
@@ -350,9 +352,9 @@ export const getLedger = (token: string, from: Date, to: Date, centreId = 'all')
     { token },
   );
 
-export const getScorecard = (token: string, from: Date, to: Date) =>
+export const getScorecard = (token: string, from: Date, to: Date, view: 'improved' | 'asran' = 'asran') =>
   apiFetch<{ ok: boolean } & Scorecard>(
-    `/api/feedback/scorecard?from=${toIsoDate(from)}&to=${toIsoDate(to)}`,
+    `/api/feedback/scorecard?from=${toIsoDate(from)}&to=${toIsoDate(to)}&view=${view}`,
     { token },
   );
 

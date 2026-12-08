@@ -794,6 +794,7 @@ export const calculateRecommendedIndents = (inputs: CalculationInputs): Calculat
     const { matrix, headers } = calculateOpenIndentMatrix(nIndents, nPurchases, centerWeights, nBonding, currentDate, tableData, DELIVERY_LAG);
 
     return {
+        maturityMethod: useNowcast ? 'nowcast' : 'model',
         dWeights: globalWeights,
         overrunPercentage,
         effectiveRequirement,

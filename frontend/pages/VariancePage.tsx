@@ -80,6 +80,8 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
     // 7-day window only ever holds about five, as its last three days are
     // still arriving.
     const [days, setDays] = useState(30);
+    // The improved app first; the old app's record one click away.
+    const [view, setView] = useState<'improved' | 'asran'>('improved');
     const [score, setScore] = useState<Scorecard | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -94,13 +96,13 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
         setLoading(true);
         setError(null);
         try {
-            setScore(await getScorecard(token, from, to));
+            setScore(await getScorecard(token, from, to, view));
         } catch (e: any) {
             setError(e?.message || 'Could not load the comparison');
         } finally {
             setLoading(false);
         }
-    }, [token, from, to]);
+    }, [token, from, to, view]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -162,6 +164,27 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                             <RefreshCcw size={15} className={loading ? 'animate-spin' : ''} /> Refresh
                         </button>
                     </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                    <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1" role="tablist">
+                        {([['improved', 'Improved app'], ['asran', 'Old app, as it ran']] as const).map(([v, label]) => (
+                            <button
+                                key={v}
+                                role="tab"
+                                aria-selected={view === v}
+                                onClick={() => setView(v)}
+                                className={`px-3 py-1.5 text-sm font-semibold rounded-md ${view === v ? 'bg-[#003580] text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                            >
+                                {label}
+                            </button>
+                        ))}
+                    </div>
+                    <span className="text-xs text-slate-500">
+                        {view === 'improved'
+                            ? 'Method live since 8 Dec 2026. Earlier days are a re-run on the files as they stood each morning.'
+                            : 'What the app actually recommended each morning, before 8 Dec 2026 with the earlier method.'}
+                    </span>
                 </div>
 
                 {error && (
