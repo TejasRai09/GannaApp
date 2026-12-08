@@ -300,7 +300,11 @@ const AppContent: React.FC = () => {
             })
             .filter(e => e.date !== null)
             .sort((a, b) => a.date!.getTime() - b.date!.getTime());
-        const match = [...entries].reverse().find(e => e.date!.getTime() <= target.getTime());
+        // Only that morning's balance. Taking the latest one on or before the
+        // run date filled a 7 December run with the 25 November yard, without a
+        // word, because no newer balance had been uploaded. With no balance
+        // for the day, the fields keep what the auditor types.
+        const match = entries.find(e => e.date!.toISOString().slice(0, 10) === target.toISOString().slice(0, 10));
         if (match) {
             setAvailableStockGate(match.gate);
             setAvailableStockCentre(match.centre);

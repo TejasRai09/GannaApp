@@ -118,8 +118,8 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
         const gap = appAcc - plantAcc;
         if (Math.abs(gap) < 1) return { tone: 'slate', text: 'Level so far — neither is consistently closer.' };
         return gap > 0
-            ? { tone: 'indigo', text: `The app's order would have been ${gap.toFixed(1)} points closer to the requirement.` }
-            : { tone: 'emerald', text: `Your own order was ${Math.abs(gap).toFixed(1)} points closer to the requirement.` };
+            ? { tone: 'indigo', text: `Had the plant team indented the app's figure, ${gap.toFixed(1)} points more of the requirement would have arrived.` }
+            : { tone: 'emerald', text: `The plant team's own indent brought ${Math.abs(gap).toFixed(1)} points more of the requirement than the app's would have.` };
     })();
 
     return (
@@ -187,13 +187,13 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                 <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                         <div className="p-4 rounded-lg bg-emerald-50 border border-emerald-200">
-                            <div className="text-xs font-semibold text-emerald-800 uppercase tracking-wide">Your order</div>
+                            <div className="text-xs font-semibold text-emerald-800 uppercase tracking-wide" title="Share of the requirement met by the cane that actually arrived against the plant team's indent.">Plant team accuracy</div>
                             <div className="text-3xl font-bold mt-1"><Pct v={plantAcc} bold /></div>
                             <div className="text-xs text-slate-500 mt-1"><Direction pct={plantBias} /></div>
                             <div className="text-xs text-slate-400 mt-0.5">{o?.plantWins ?? 0} day{(o?.plantWins ?? 0) === 1 ? '' : 's'} closer</div>
                         </div>
                         <div className="p-4 rounded-lg bg-indigo-50 border border-indigo-200">
-                            <div className="text-xs font-semibold text-indigo-800 uppercase tracking-wide">App's order</div>
+                            <div className="text-xs font-semibold text-indigo-800 uppercase tracking-wide" title="Share of the requirement that would have been met had the plant team indented the app's figure, at each centre's arrival rate that day.">App accuracy</div>
                             <div className="text-3xl font-bold mt-1"><Pct v={appAcc} bold /></div>
                             <div className="text-xs text-slate-500 mt-1"><Direction pct={appBias} /></div>
                             <div className="text-xs text-slate-400 mt-0.5">{o?.appWins ?? 0} day{(o?.appWins ?? 0) === 1 ? '' : 's'} closer</div>
@@ -203,7 +203,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                             <div className="text-3xl font-bold mt-1 text-sky-900">
                                 {observedYield === null ? '—' : `${observedYield.toFixed(1)}%`}
                             </div>
-                            <div className="text-xs text-slate-500 mt-1">of ordered cane actually arrived</div>
+                            <div className="text-xs text-slate-500 mt-1">of the plant team's indent arrived</div>
                             <div className="text-xs text-slate-400 mt-0.5">
                                 {fmt(o?.arrived)} of {fmt(o?.ordered)} qtl
                             </div>
@@ -251,12 +251,11 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                 <thead className="text-xs text-slate-600 uppercase bg-slate-50 sticky top-0 border-b">
                                     <tr>
                                         <th className="px-3 py-2.5 font-semibold">Delivery</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold" title="Cane the mill needed">Required</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold" title="What you indented">You ordered</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold" title="What arrived against your order">Arrived</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold bg-emerald-50" title="Your result against the requirement">Your miss</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold" title="What the app recommended ordering">App order</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold bg-indigo-50" title="What the app's order would have brought, at the rate observed that day">App miss</th>
+                                        <th className="px-3 py-2.5 text-right font-semibold" title="Cane the mill needed: target minus yard above standard">Required</th>
+                                        <th className="px-3 py-2.5 text-right font-semibold" title="Cane that actually arrived against the plant team's indent">Plant Team: Arrived</th>
+                                        <th className="px-3 py-2.5 text-right font-semibold bg-emerald-50" title="Arrived minus required">Plant Team Miss</th>
+                                        <th className="px-3 py-2.5 text-right font-semibold" title="Cane the app's indent would have brought had the plant team indented it, at each centre's arrival rate that day">App: Would Have Arrived</th>
+                                        <th className="px-3 py-2.5 text-right font-semibold bg-indigo-50" title="Would have arrived minus required">App Miss</th>
                                         <th className="px-3 py-2.5 text-right font-semibold">Closer</th>
                                     </tr>
                                 </thead>
@@ -265,18 +264,17 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                         <tr key={d.deliveryDate} className="border-b border-slate-100 hover:bg-slate-50">
                                             <td className="px-3 py-2.5 whitespace-nowrap text-slate-600 font-medium">{formatDateGB(d.deliveryDate)}</td>
                                             <td className="px-3 py-2.5 text-right font-semibold text-slate-800">{fmt(d.requirement)}</td>
-                                            <td className="px-3 py-2.5 text-right text-slate-600">{fmt(d.ordered)}</td>
                                             <td className="px-3 py-2.5 text-right text-slate-600">{fmt(d.arrived)}</td>
                                             <td className={`px-3 py-2.5 text-right font-semibold bg-emerald-50/50 ${d.plantMiss < 0 ? 'text-red-600' : 'text-amber-700'}`}>
                                                 {fmtSigned(d.plantMiss)}
                                             </td>
-                                            <td className="px-3 py-2.5 text-right text-slate-600">{fmt(d.appOrdered)}</td>
+                                            <td className="px-3 py-2.5 text-right text-slate-600">{fmt(d.appArrived)}</td>
                                             <td className={`px-3 py-2.5 text-right font-semibold bg-indigo-50/50 ${d.appMiss < 0 ? 'text-red-600' : 'text-amber-700'}`}>
                                                 {fmtSigned(d.appMiss)}
                                             </td>
                                             <td className="px-3 py-2.5 text-right text-xs">
                                                 {d.winner === 'app' && <span className="text-indigo-700 font-semibold">app</span>}
-                                                {d.winner === 'plant' && <span className="text-emerald-700 font-semibold">you</span>}
+                                                {d.winner === 'plant' && <span className="text-emerald-700 font-semibold">plant team</span>}
                                                 {d.winner === 'tie' && <span className="text-slate-400">level</span>}
                                             </td>
                                         </tr>
@@ -301,11 +299,11 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                     <tr>
                                         <th className="px-3 py-2.5 font-semibold">Centre</th>
                                         <th className="px-3 py-2.5 text-right font-semibold">Required</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold">Ordered</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold">Arrived</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold" title="Arrived as a share of ordered">Rate</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold bg-emerald-50">Your miss</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold bg-indigo-50">App miss</th>
+                                        <th className="px-3 py-2.5 text-right font-semibold" title="Cane that actually arrived against the plant team's indent">Plant Team: Arrived</th>
+                                        <th className="px-3 py-2.5 text-right font-semibold" title="Share of the plant team's indent that arrived">Arrival Rate</th>
+                                        <th className="px-3 py-2.5 text-right font-semibold bg-emerald-50">Plant Team Miss</th>
+                                        <th className="px-3 py-2.5 text-right font-semibold" title="Cane the app's indent would have brought at this centre's arrival rate">App: Would Have Arrived</th>
+                                        <th className="px-3 py-2.5 text-right font-semibold bg-indigo-50">App Miss</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -318,12 +316,12 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                                     {c.isGate && <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 font-semibold">GATE</span>}
                                                 </td>
                                                 <td className="px-3 py-2.5 text-right text-slate-700">{fmt(c.requirement)}</td>
-                                                <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.ordered)}</td>
                                                 <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.arrived)}</td>
                                                 <td className="px-3 py-2.5 text-right text-sky-800">{rate === null ? '—' : `${rate.toFixed(0)}%`}</td>
                                                 <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${c.plantMiss < 0 ? 'text-red-600' : 'text-amber-700'}`}>
                                                     {fmtSigned(c.plantMiss)}
                                                 </td>
+                                                <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.appArrived)}</td>
                                                 <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${c.appMiss < 0 ? 'text-red-600' : 'text-amber-700'}`}>
                                                     {fmtSigned(c.appMiss)}
                                                 </td>
