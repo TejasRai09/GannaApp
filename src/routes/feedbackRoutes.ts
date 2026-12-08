@@ -327,6 +327,49 @@ router.get('/ledger', requireAuth, async (req: AuthRequest, res) => {
 });
 
 
+/**
+ * What the scorecard reads, shared by the page and its Excel export so the two
+ * can never disagree.
+ *
+ * cutoffDate: the last delivery day whose cane has finished arriving, from the
+ *   uploaded purchase file's last purchase date minus three days.
+ * source: 'asran' is what the app actually said each morning; 'improved' is
+ *   runs made with the method live since 8 Dec 2026 plus, for days before it,
+ *   its re-run from rerun_ledger. Both carry ml_maturity, the share of an
+ *   indent the app expected to arrive; for re-run rows it follows from
+ *   indent = requirement / rate.
+ */
+async function scorecardSource(orgId: number, view: 'improved' | 'asran') {
+  const [[cut]]: any = await pool.query(
+    `SELECT DATE_FORMAT(DATE_SUB(COALESCE(
+              (SELECT MAX(STR_TO_DATE(TRIM(jt.pd), '%d/%m/%Y'))
+                 FROM org_data_files f,
+                      JSON_TABLE(CAST(f.data_json AS JSON), '$[*]'
+                        COLUMNS (pd VARCHAR(32) PATH '$."Purchase Date"')) jt
+                WHERE f.org_id = ? AND f.data_type = 'PURCHASE'),
+              (SELECT MAX(l2.delivery_date) FROM indent_ledger l2
+                WHERE l2.org_id = ? AND l2.actual_arrival > 0)
+            ), INTERVAL 3 DAY), '%Y-%m-%d') AS cutoff`,
+    [orgId, orgId]
+  );
+  // No purchase data and no arrivals at all: nothing is settled.
+  const cutoffDate: string = cut?.cutoff ?? '1900-01-01';
+  const base = 'org_id, delivery_date, centre_id, centre_name, is_gate, requirement, app_indent, actual_indent, actual_arrival';
+  const source = view === 'improved'
+    ? {
+        sql: `(SELECT ${base}, ml_maturity FROM indent_ledger WHERE org_id = ? AND method = 'nowcast'
+                UNION ALL
+               SELECT ${base}, requirement / NULLIF(app_indent, 0) AS ml_maturity FROM rerun_ledger r
+                WHERE r.org_id = ? AND r.method = 'nowcast'
+                  AND NOT EXISTS (SELECT 1 FROM indent_ledger l
+                                   WHERE l.org_id = r.org_id AND l.delivery_date = r.delivery_date
+                                     AND l.method = 'nowcast')) AS src`,
+        params: [orgId, orgId] as any[],
+      }
+    : { sql: 'indent_ledger', params: [] as any[] };
+  return { source, cutoffDate };
+}
+
 // ---------------------------------------------------------------------------
 // GET /api/feedback/scorecard?from=&to=
 // Whose indent would have met the requirement more closely?
@@ -393,35 +436,8 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
     // the purchase file stopped at the 22nd, so that rule called the 20th
     // settled when its fourth day of cane had not been recorded yet, and
     // scored it against partial arrivals.
-    const [[cut]]: any = await pool.query(
-      `SELECT DATE_FORMAT(DATE_SUB(COALESCE(
-                (SELECT MAX(STR_TO_DATE(TRIM(jt.pd), '%d/%m/%Y'))
-                   FROM org_data_files f,
-                        JSON_TABLE(CAST(f.data_json AS JSON), '$[*]'
-                          COLUMNS (pd VARCHAR(32) PATH '$."Purchase Date"')) jt
-                  WHERE f.org_id = ? AND f.data_type = 'PURCHASE'),
-                (SELECT MAX(l2.delivery_date) FROM indent_ledger l2
-                  WHERE l2.org_id = ? AND l2.actual_arrival > 0)
-              ), INTERVAL 3 DAY), '%Y-%m-%d') AS cutoff`,
-      [user.orgId, user.orgId]
-    );
-    // No purchase data and no arrivals at all: nothing is settled.
-    const cutoffDate: string = cut?.cutoff ?? '1900-01-01';
+    const { source, cutoffDate } = await scorecardSource(user.orgId, view);
     const settledCutoff = '?';
-
-    const cols = 'org_id, delivery_date, centre_id, centre_name, is_gate, requirement, app_indent, actual_indent, actual_arrival';
-    const source = view === 'improved'
-      ? {
-          sql: `(SELECT ${cols} FROM indent_ledger WHERE org_id = ? AND method = 'nowcast'
-                  UNION ALL
-                 SELECT ${cols} FROM rerun_ledger r
-                  WHERE r.org_id = ? AND r.method = 'nowcast'
-                    AND NOT EXISTS (SELECT 1 FROM indent_ledger l
-                                     WHERE l.org_id = r.org_id AND l.delivery_date = r.delivery_date
-                                       AND l.method = 'nowcast')) AS src`,
-          params: [user.orgId, user.orgId],
-        }
-      : { sql: 'indent_ledger', params: [] as any[] };
 
     const scope = `
       FROM ${source.sql}
@@ -441,6 +457,7 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
       SUM(actual_indent)    AS ordered,
       SUM(app_indent)       AS app_ordered,
       SUM(${appArrived})    AS app_arrived,
+      SUM(actual_indent * COALESCE(ml_maturity, requirement / NULLIF(app_indent, 0))) AS ml_predicted,
       COUNT(*)              AS centres`;
 
     // ── Day totals: the unit the verdict rests on ──
@@ -458,6 +475,7 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
       const plantMiss = arrived - requirement;
       const appMiss = appArrivedV - requirement;
       return {
+        mlPredicted: n(d.ml_predicted),
         deliveryDate: d.delivery_date,
         centres: n(d.centres),
         requirement,
@@ -496,11 +514,13 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
         appBias: a.appBias + d.appMiss,
         plantWins: a.plantWins + (d.winner === 'plant' ? 1 : 0),
         appWins: a.appWins + (d.winner === 'app' ? 1 : 0),
+        mlPredicted: a.mlPredicted + d.mlPredicted,
+        mlAbsError: a.mlAbsError + Math.abs(d.arrived - d.mlPredicted),
       }),
       {
         days: 0, centres: 0, requirement: 0, ordered: 0, appOrdered: 0, arrived: 0,
         appArrived: 0, plantAbsError: 0, appAbsError: 0, plantBias: 0, appBias: 0,
-        plantWins: 0, appWins: 0,
+        plantWins: 0, appWins: 0, mlPredicted: 0, mlAbsError: 0,
       }
     );
 
@@ -528,6 +548,7 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
         appArrived: appArrivedV,
         plantMiss: arrived - requirement,
         appMiss: appArrivedV - requirement,
+        mlPredicted: n(c.ml_predicted),
       };
     });
 
@@ -549,6 +570,39 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
   } catch (err) {
     console.error('GET /api/feedback/scorecard:', err);
     res.status(500).json({ ok: false, error: 'Failed to build scorecard' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/feedback/scorecard/rows?from=&to=&view=
+// One row per centre and delivery day, exactly the rows the scorecard sums,
+// for the downloadable Excel file.
+// ---------------------------------------------------------------------------
+router.get('/scorecard/rows', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const { from, to } = req.query;
+    const view = req.query.view === 'improved' ? 'improved' : 'asran';
+    if (!isIsoDate(from) || !isIsoDate(to)) {
+      return res.status(400).json({ ok: false, error: 'from and to must be YYYY-MM-DD' });
+    }
+    const { source, cutoffDate } = await scorecardSource(user.orgId, view);
+    const [rows]: any = await pool.query(
+      `SELECT DATE_FORMAT(delivery_date, '%Y-%m-%d') AS delivery_date, centre_id, centre_name, is_gate,
+              requirement, actual_indent, actual_arrival, app_indent,
+              COALESCE(ml_maturity, requirement / NULLIF(app_indent, 0)) AS ml_rate
+         FROM ${source.sql}
+        WHERE org_id = ? AND delivery_date BETWEEN ? AND ?
+          AND requirement > 0 AND app_indent IS NOT NULL
+          AND actual_indent > 0 AND actual_arrival IS NOT NULL
+          AND delivery_date <= ?
+        ORDER BY delivery_date DESC, is_gate DESC, centre_name ASC`,
+      [...source.params, user.orgId, from, to, cutoffDate]
+    );
+    res.json({ ok: true, view, rows });
+  } catch (err) {
+    console.error('GET /api/feedback/scorecard/rows:', err);
+    res.status(500).json({ ok: false, error: 'Failed to load scorecard rows' });
   }
 });
 

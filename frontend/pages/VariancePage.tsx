@@ -27,14 +27,15 @@
  * so the per-centre table is diagnostic only and says so.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, RefreshCcw, AlertTriangle, Info, Target } from 'lucide-react';
+import { BarChart3, RefreshCcw, AlertTriangle, Info, Target, Download } from 'lucide-react';
 import { Header } from '../components/common/Header';
 import { useAuth } from '../context/AuthContext';
 import { addDays, formatDateGB } from '../services/dateUtils';
 import {
-    getScorecard, fulfilmentPct, biasPct, yieldPct,
+    getScorecard, getScorecardRows, fulfilmentPct, biasPct, yieldPct,
     type Scorecard, type ScorecardDay, type ScorecardCentre,
 } from '../services/feedbackService';
+import { downloadXlsx, type XlsxColumn } from '../services/xlsxWriter';
 import type { Page } from '../App';
 
 interface Props {
@@ -53,6 +54,24 @@ const fmt = (v: number | null | undefined, dp = 0) =>
 /** Signed quantity with an explicit sign, so short and over never look alike. */
 const fmtSigned = (v: number) =>
     !Number.isFinite(v) ? '—' : `${v > 0 ? '+' : ''}${Math.round(v).toLocaleString()}`;
+
+/** a / b, or null when b is not a usable denominator. */
+const ratio = (a: number, b: number): number | null => (Number.isFinite(a) && b > 0 ? a / b : null);
+
+/** Signed percentage, one decimal. */
+const fmtPctSigned = (v: number | null) =>
+    v === null || !Number.isFinite(v) ? '—' : `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`;
+
+/** Column header: its name, and under it the column number and how it is worked out. */
+const ColHead: React.FC<{ name: string; formula: string; className?: string; title?: string }> = ({ name, formula, className = '', title }) => (
+    <th className={`px-3 py-2 text-right font-semibold align-bottom ${className}`} title={title}>
+        <div>{name}</div>
+        <div className="text-[10px] font-normal normal-case text-slate-400 whitespace-nowrap">{formula}</div>
+    </th>
+);
+
+const missTone = (v: number) => (v < 0 ? 'text-red-600' : 'text-amber-700');
+const predominant = (w: 'app' | 'plant' | 'tie') => (w === 'app' ? 'App' : w === 'plant' ? 'Plant Team' : 'Level');
 
 const Pct: React.FC<{ v: number | null; bold?: boolean }> = ({ v, bold }) => {
     if (v === null) return <span className="text-slate-300">—</span>;
@@ -105,6 +124,85 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
     }, [token, from, to, view]);
 
     useEffect(() => { load(); }, [load]);
+
+    // Centre-wise Excel: exactly the rows the page sums, with every step shown.
+    const [downloading, setDownloading] = useState(false);
+    const downloadExcel = useCallback(async () => {
+        if (!token || !score) return;
+        setDownloading(true);
+        try {
+            const { rows } = await getScorecardRows(token, from, to, view);
+            const num = (v: any) => (v === null || v === undefined || v === '' ? null : Number(v));
+            const centreCols: XlsxColumn[] = [
+                { header: 'Delivery Date', kind: 'text', width: 13 },
+                { header: 'Centre Code', kind: 'text', width: 9 },
+                { header: 'Centre Name', kind: 'text', width: 24 },
+                { header: 'Gate / Centre', kind: 'text', width: 10 },
+                { header: 'Required (1)', kind: 'int' },
+                { header: 'Actual Receipt (2)', kind: 'int' },
+                { header: 'Plant Team Error (3) = (2) − (1)', kind: 'int', width: 16 },
+                { header: 'Plant Team Error % (4) = (3) ÷ (1)', kind: 'pct', width: 16 },
+                { header: 'Plant Team Indent (a)', kind: 'int' },
+                { header: 'ML Arrival Rate (b)', kind: 'pct' },
+                { header: 'ML Predicted Arrival (5) = (a) × (b)', kind: 'int', width: 18 },
+                { header: 'ML Error (6) = (2) − (5)', kind: 'int' },
+                { header: 'ML Error % (7) = (6) ÷ (5)', kind: 'pct' },
+                { header: 'App Indent (c)', kind: 'int' },
+                { header: 'Actual Arrival Rate (d) = (2) ÷ (a)', kind: 'pct', width: 16 },
+                { header: 'App: Would Have Arrived (8) = (c) × (d)', kind: 'int', width: 20 },
+                { header: 'App Error (9) = (8) − (1)', kind: 'int' },
+                { header: 'App Error % (10) = (9) ÷ (1)', kind: 'pct' },
+                { header: 'Predominant', kind: 'text', width: 12 },
+            ];
+            const centreRows = rows.map(r => {
+                const req = num(r.requirement) ?? 0, recv = num(r.actual_arrival) ?? 0;
+                const ind = num(r.actual_indent) ?? 0, rate = num(r.ml_rate), app = num(r.app_indent) ?? 0;
+                const pred = rate === null ? null : ind * rate;
+                const actRate = ratio(recv, ind);
+                const appArr = actRate === null ? null : app * actRate;
+                const pErr = recv - req, aErr = appArr === null ? null : appArr - req;
+                const pred_ = aErr === null ? '' : Math.abs(aErr) < Math.abs(pErr) ? 'App' : Math.abs(pErr) < Math.abs(aErr) ? 'Plant Team' : 'Level';
+                return [r.delivery_date, String(r.centre_id), r.centre_name ?? '', r.is_gate ? 'Gate' : 'Centre',
+                    req, recv, pErr, ratio(pErr, req), ind, rate, pred, pred === null ? null : recv - pred,
+                    pred === null ? null : ratio(recv - pred, pred), app, actRate, appArr, aErr,
+                    aErr === null ? null : ratio(aErr, req), pred_];
+            });
+            const dayCols: XlsxColumn[] = [
+                { header: 'Delivery Date', kind: 'text', width: 13 },
+                { header: 'Required (1)', kind: 'int' },
+                { header: 'Actual Receipt (2)', kind: 'int' },
+                { header: 'Plant Team Error (3) = (2) − (1)', kind: 'int', width: 16 },
+                { header: 'Plant Team Error % (4) = (3) ÷ (1)', kind: 'pct', width: 16 },
+                { header: 'ML Predicted Arrival (5)', kind: 'int', width: 16 },
+                { header: 'ML Error (6) = (2) − (5)', kind: 'int' },
+                { header: 'ML Error % (7) = (6) ÷ (5)', kind: 'pct' },
+                { header: 'App: Would Have Arrived (8)', kind: 'int', width: 18 },
+                { header: 'App Error (9) = (8) − (1)', kind: 'int' },
+                { header: 'App Error % (10) = (9) ÷ (1)', kind: 'pct' },
+                { header: 'Predominant', kind: 'text', width: 12 },
+            ];
+            const dayRows = score.byDay.map(d => [
+                String(d.deliveryDate).slice(0, 10), d.requirement, d.arrived, d.plantMiss, ratio(d.plantMiss, d.requirement),
+                d.mlPredicted, d.arrived - d.mlPredicted, ratio(d.arrived - d.mlPredicted, d.mlPredicted),
+                d.appArrived, d.appMiss, ratio(d.appMiss, d.requirement), predominant(d.winner),
+            ]);
+            const iso = (dt: Date) => dt.toISOString().slice(0, 10);
+            downloadXlsx(`Scorecard_${view === 'improved' ? 'Improved_App' : 'Old_App'}_${iso(from)}_to_${iso(to)}.xlsx`, [
+                { name: 'Centre wise', columns: centreCols, rows: centreRows },
+                { name: 'Day wise', columns: dayCols, rows: dayRows },
+                { name: 'About', columns: [{ header: 'Item', kind: 'text', width: 22 }, { header: 'Value', kind: 'text', width: 90 }], rows: [
+                    ['View', view === 'improved' ? 'Improved app: method live since 8 Dec 2026; earlier days are a re-run on the files as they stood each morning' : 'Old app, as it ran: what the app recommended each morning'],
+                    ['Period', `${iso(from)} to ${iso(to)}; only delivery days whose cane has finished arriving`],
+                    ['ML Predicted Arrival', "The plant team's indent times the share the app expected to arrive"],
+                    ['App: Would Have Arrived', "The app's indent times the share of the plant team's indent that actually arrived"],
+                ] },
+            ]);
+        } catch (e: any) {
+            setError(e?.message || 'Could not prepare the Excel file');
+        } finally {
+            setDownloading(false);
+        }
+    }, [token, score, from, to, view]);
 
     const o = score?.overall;
     const appAcc = o ? fulfilmentPct(o.appAbsError, o.requirement) : null;
@@ -162,6 +260,13 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                             className="flex items-center gap-2 px-3 py-2 bg-slate-100 text-slate-700 font-semibold text-sm rounded-lg hover:bg-slate-200 disabled:opacity-50"
                         >
                             <RefreshCcw size={15} className={loading ? 'animate-spin' : ''} /> Refresh
+                        </button>
+                        <button
+                            onClick={downloadExcel}
+                            disabled={!score || downloading}
+                            className="flex items-center gap-2 px-3 py-2 bg-[#003580] text-white font-semibold text-sm rounded-lg hover:bg-[#002a66] disabled:opacity-50"
+                        >
+                            <Download size={15} /> {downloading ? 'Preparing…' : 'Download Excel'}
                         </button>
                     </div>
                 </div>
@@ -268,40 +373,49 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                 {score && score.byDay.length > 0 && (
                     <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
                         <h2 className="text-lg font-bold text-slate-900 mb-1">Day by day</h2>
-                        <p className="text-xs text-slate-500 mb-3">One row per delivery day, all centres.</p>
+                        <p className="text-xs text-slate-500 mb-3">One row per delivery date, all centres.</p>
                         <div className="overflow-auto max-h-[460px] border rounded-lg">
                             <table className="w-full text-sm text-left">
                                 <thead className="text-xs text-slate-600 uppercase bg-slate-50 sticky top-0 border-b">
                                     <tr>
-                                        <th className="px-3 py-2.5 font-semibold">Delivery</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold" title="Cane the mill needed: target minus yard above standard">Required</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold" title="Cane that actually arrived against the plant team's indent">Plant Team: Arrived</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold bg-emerald-50" title="Arrived minus required">Plant Team Miss</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold" title="Cane the app's indent would have brought had the plant team indented it, at each centre's arrival rate that day">App: Would Have Arrived</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold bg-indigo-50" title="Would have arrived minus required">App Miss</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold">Closer</th>
+                                        <th className="px-3 py-2 font-semibold align-bottom">Delivery Date</th>
+                                        <ColHead name="Required" formula="(1)" title="Cane the mill needed: target minus yard above standard" />
+                                        <ColHead name="Actual Receipt" formula="(2)" title="Cane that actually arrived against the plant team's indent" />
+                                        <ColHead name="Plant Team Error" formula="(3) = (2) − (1)" className="bg-emerald-50" />
+                                        <ColHead name="Plant Team Error %" formula="(4) = (3) ÷ (1)" className="bg-emerald-50" />
+                                        <ColHead name="ML Predicted Arrival" formula="(5)" title="What the app expected the plant team's own indent to bring: their indent times the app's arrival rate" />
+                                        <ColHead name="ML Error" formula="(6) = (2) − (5)" className="bg-sky-50" />
+                                        <ColHead name="ML Error %" formula="(7) = (6) ÷ (5)" className="bg-sky-50" />
+                                        <ColHead name="App: Would Have Arrived" formula="(8)" title="Cane the app's indent would have brought had the plant team indented it, at each centre's arrival rate that day" />
+                                        <ColHead name="App Error" formula="(9) = (8) − (1)" className="bg-indigo-50" />
+                                        <ColHead name="App Error %" formula="(10) = (9) ÷ (1)" className="bg-indigo-50" />
+                                        <th className="px-3 py-2 text-right font-semibold align-bottom">Predominant</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {score.byDay.map((d: ScorecardDay) => (
-                                        <tr key={d.deliveryDate} className="border-b border-slate-100 hover:bg-slate-50">
-                                            <td className="px-3 py-2.5 whitespace-nowrap text-slate-600 font-medium">{formatDateGB(d.deliveryDate)}</td>
-                                            <td className="px-3 py-2.5 text-right font-semibold text-slate-800">{fmt(d.requirement)}</td>
-                                            <td className="px-3 py-2.5 text-right text-slate-600">{fmt(d.arrived)}</td>
-                                            <td className={`px-3 py-2.5 text-right font-semibold bg-emerald-50/50 ${d.plantMiss < 0 ? 'text-red-600' : 'text-amber-700'}`}>
-                                                {fmtSigned(d.plantMiss)}
-                                            </td>
-                                            <td className="px-3 py-2.5 text-right text-slate-600">{fmt(d.appArrived)}</td>
-                                            <td className={`px-3 py-2.5 text-right font-semibold bg-indigo-50/50 ${d.appMiss < 0 ? 'text-red-600' : 'text-amber-700'}`}>
-                                                {fmtSigned(d.appMiss)}
-                                            </td>
-                                            <td className="px-3 py-2.5 text-right text-xs">
-                                                {d.winner === 'app' && <span className="text-indigo-700 font-semibold">app</span>}
-                                                {d.winner === 'plant' && <span className="text-emerald-700 font-semibold">plant team</span>}
-                                                {d.winner === 'tie' && <span className="text-slate-400">level</span>}
-                                            </td>
-                                        </tr>
-                                    ))}
+                                    {score.byDay.map((d: ScorecardDay) => {
+                                        const mlErr = d.arrived - d.mlPredicted;
+                                        return (
+                                            <tr key={d.deliveryDate} className="border-b border-slate-100 hover:bg-slate-50">
+                                                <td className="px-3 py-2.5 whitespace-nowrap text-slate-600 font-medium">{formatDateGB(d.deliveryDate)}</td>
+                                                <td className="px-3 py-2.5 text-right font-semibold text-slate-800">{fmt(d.requirement)}</td>
+                                                <td className="px-3 py-2.5 text-right text-slate-700">{fmt(d.arrived)}</td>
+                                                <td className={`px-3 py-2.5 text-right font-semibold bg-emerald-50/50 ${missTone(d.plantMiss)}`}>{fmtSigned(d.plantMiss)}</td>
+                                                <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${missTone(d.plantMiss)}`}>{fmtPctSigned(ratio(d.plantMiss, d.requirement))}</td>
+                                                <td className="px-3 py-2.5 text-right text-slate-700">{fmt(d.mlPredicted)}</td>
+                                                <td className={`px-3 py-2.5 text-right font-semibold bg-sky-50/50 ${missTone(mlErr)}`}>{fmtSigned(mlErr)}</td>
+                                                <td className={`px-3 py-2.5 text-right bg-sky-50/50 ${missTone(mlErr)}`}>{fmtPctSigned(ratio(mlErr, d.mlPredicted))}</td>
+                                                <td className="px-3 py-2.5 text-right text-slate-700">{fmt(d.appArrived)}</td>
+                                                <td className={`px-3 py-2.5 text-right font-semibold bg-indigo-50/50 ${missTone(d.appMiss)}`}>{fmtSigned(d.appMiss)}</td>
+                                                <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${missTone(d.appMiss)}`}>{fmtPctSigned(ratio(d.appMiss, d.requirement))}</td>
+                                                <td className="px-3 py-2.5 text-right text-xs">
+                                                    {d.winner === 'app' && <span className="text-indigo-700 font-semibold">App</span>}
+                                                    {d.winner === 'plant' && <span className="text-emerald-700 font-semibold">Plant Team</span>}
+                                                    {d.winner === 'tie' && <span className="text-slate-400">Level</span>}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
                                 </tbody>
                             </table>
                         </div>
@@ -320,18 +434,24 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                             <table className="w-full text-sm text-left">
                                 <thead className="text-xs text-slate-600 uppercase bg-slate-50 sticky top-0 border-b">
                                     <tr>
-                                        <th className="px-3 py-2.5 font-semibold">Centre</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold">Required</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold" title="Cane that actually arrived against the plant team's indent">Plant Team: Arrived</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold" title="Share of the plant team's indent that arrived">Arrival Rate</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold bg-emerald-50">Plant Team Miss</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold" title="Cane the app's indent would have brought at this centre's arrival rate">App: Would Have Arrived</th>
-                                        <th className="px-3 py-2.5 text-right font-semibold bg-indigo-50">App Miss</th>
+                                        <th className="px-3 py-2 font-semibold align-bottom">Centre</th>
+                                        <ColHead name="Required" formula="(1)" />
+                                        <ColHead name="Actual Receipt" formula="(2)" />
+                                        <th className="px-3 py-2 text-right font-semibold align-bottom" title="Share of the plant team's indent that arrived">Arrival Rate</th>
+                                        <ColHead name="Plant Team Error" formula="(3) = (2) − (1)" className="bg-emerald-50" />
+                                        <ColHead name="Plant Team Error %" formula="(4) = (3) ÷ (1)" className="bg-emerald-50" />
+                                        <ColHead name="ML Predicted Arrival" formula="(5)" />
+                                        <ColHead name="ML Error" formula="(6) = (2) − (5)" className="bg-sky-50" />
+                                        <ColHead name="ML Error %" formula="(7) = (6) ÷ (5)" className="bg-sky-50" />
+                                        <ColHead name="App: Would Have Arrived" formula="(8)" />
+                                        <ColHead name="App Error" formula="(9) = (8) − (1)" className="bg-indigo-50" />
+                                        <ColHead name="App Error %" formula="(10) = (9) ÷ (1)" className="bg-indigo-50" />
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {score.byCentre.map((c: ScorecardCentre) => {
                                         const rate = yieldPct(c.arrived, c.ordered);
+                                        const mlErr = c.arrived - c.mlPredicted;
                                         return (
                                             <tr key={c.centreId} className="border-b border-slate-100 hover:bg-slate-50">
                                                 <td className="px-3 py-2.5 font-medium text-slate-800">
@@ -341,13 +461,14 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                                 <td className="px-3 py-2.5 text-right text-slate-700">{fmt(c.requirement)}</td>
                                                 <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.arrived)}</td>
                                                 <td className="px-3 py-2.5 text-right text-sky-800">{rate === null ? '—' : `${rate.toFixed(0)}%`}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${c.plantMiss < 0 ? 'text-red-600' : 'text-amber-700'}`}>
-                                                    {fmtSigned(c.plantMiss)}
-                                                </td>
+                                                <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${missTone(c.plantMiss)}`}>{fmtSigned(c.plantMiss)}</td>
+                                                <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${missTone(c.plantMiss)}`}>{fmtPctSigned(ratio(c.plantMiss, c.requirement))}</td>
+                                                <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.mlPredicted)}</td>
+                                                <td className={`px-3 py-2.5 text-right bg-sky-50/50 ${missTone(mlErr)}`}>{fmtSigned(mlErr)}</td>
+                                                <td className={`px-3 py-2.5 text-right bg-sky-50/50 ${missTone(mlErr)}`}>{fmtPctSigned(ratio(mlErr, c.mlPredicted))}</td>
                                                 <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.appArrived)}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${c.appMiss < 0 ? 'text-red-600' : 'text-amber-700'}`}>
-                                                    {fmtSigned(c.appMiss)}
-                                                </td>
+                                                <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${missTone(c.appMiss)}`}>{fmtSigned(c.appMiss)}</td>
+                                                <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${missTone(c.appMiss)}`}>{fmtPctSigned(ratio(c.appMiss, c.requirement))}</td>
                                             </tr>
                                         );
                                     })}

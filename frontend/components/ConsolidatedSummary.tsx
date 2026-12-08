@@ -1160,7 +1160,7 @@ export const ConsolidatedSummary: React.FC<ConsolidatedSummaryProps> = (props) =
                                     <th className="px-3 py-2">Issue Date</th>
                                     <th className="px-3 py-2">Indent Date</th>
                                     <th className="px-3 py-2 text-right">Indent Qty</th>
-                                    <th className="px-3 py-2 text-right border-r border-slate-200">Arrived Qty</th>
+                                    <th className="px-3 py-2 text-right border-r border-slate-200">Actual Receipt</th>
                                     <th className="px-2 py-2 text-center">D1</th>
                                     <th className="px-2 py-2 text-center">D2</th>
                                     <th className="px-2 py-2 text-center">D3</th>

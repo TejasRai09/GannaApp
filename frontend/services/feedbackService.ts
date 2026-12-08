@@ -70,6 +70,8 @@ export interface ScorecardDay {
   plantMiss: number;
   appMiss: number;
   winner: 'app' | 'plant' | 'tie';
+  /** What the app expected the plant team's own indent to bring: indent x the app's arrival rate. */
+  mlPredicted: number;
 }
 
 export interface ScorecardCentre {
@@ -84,6 +86,20 @@ export interface ScorecardCentre {
   appArrived: number;
   plantMiss: number;
   appMiss: number;
+  mlPredicted: number;
+}
+
+/** One centre on one delivery day, as the scorecard sums it. */
+export interface ScorecardRow {
+  delivery_date: string;
+  centre_id: string;
+  centre_name: string | null;
+  is_gate: number;
+  requirement: string | number;
+  actual_indent: string | number;
+  actual_arrival: string | number;
+  app_indent: string | number;
+  ml_rate: string | number | null;
 }
 
 export interface ScorecardTotals {
@@ -101,6 +117,9 @@ export interface ScorecardTotals {
   appBias: number;
   plantWins: number;
   appWins: number;
+  mlPredicted: number;
+  /** Summed over days: |actual receipt - ML predicted arrival|. */
+  mlAbsError: number;
 }
 
 export interface Scorecard {
@@ -349,6 +368,12 @@ const parseLooseDate = (s: string): Date | null => {
 export const getLedger = (token: string, from: Date, to: Date, centreId = 'all') =>
   apiFetch<{ ok: boolean; rows: LedgerRow[] }>(
     `/api/feedback/ledger?from=${toIsoDate(from)}&to=${toIsoDate(to)}&centreId=${encodeURIComponent(centreId)}`,
+    { token },
+  );
+
+export const getScorecardRows = (token: string, from: Date, to: Date, view: 'improved' | 'asran' = 'asran') =>
+  apiFetch<{ ok: boolean; rows: ScorecardRow[] }>(
+    `/api/feedback/scorecard/rows?from=${toIsoDate(from)}&to=${toIsoDate(to)}&view=${view}`,
     { token },
   );
 
