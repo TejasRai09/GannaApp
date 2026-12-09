@@ -529,46 +529,91 @@ export const ConsolidatedSummary: React.FC<ConsolidatedSummaryProps> = (props) =
             });
         });
 
+        // Facts come from the files as they stand, not from the run's snapshot.
+        // The snapshot only knows what was uploaded when the run was made: the
+        // run for 10 December 2026 was made on files ending 26 November, and
+        // every day after that read blank although the files reached 7 December.
+        // Indent and arrivals are recorded facts; only days the purchase file
+        // has not reached yet are forecast, at the run's usual arrival pattern.
+        const arrivalsByDay = new Map<string, number[]>();      // indent date -> cane by days after delivery: 0, 1, 2, 3+
+        for (const row of purchaseData.data) {
+            if (selectedScope !== 'all' && getValue(row, ['Code']).trim() !== selectedScope) continue;
+            const di = parseDate(getValue(row, ['Indent Date']));
+            const dp = parseDate(getValue(row, ['Purchase Date']));
+            if (!di || !dp) continue;
+            const lag = Math.max(0, Math.round((dp.getTime() - di.getTime()) / 86400000));
+            const key = di.toISOString().slice(0, 10);
+            const lags = arrivalsByDay.get(key) || [0, 0, 0, 0];
+            lags[Math.min(lag, 3)] += parseFloat(getValue(row, ['Qty in Qtls', 'Qty'])) || 0;
+            arrivalsByDay.set(key, lags);
+        }
+        const indentByDay = new Map<string, number>();
+        for (const item of indentData.data) {
+            if (selectedScope !== 'all' && getValue(item, ['Code']).trim() !== selectedScope) continue;
+            const d = parseDate(getValue(item, ['Indent Date']));
+            if (!d) continue;
+            const key = d.toISOString().slice(0, 10);
+            indentByDay.set(key, (indentByDay.get(key) || 0) + (parseFloat(getValue(item, ['Qty in Qtls', 'Qty'])) || 0));
+        }
+        // How an order's cane arrives over its four days, per quintal indented,
+        // from the last seven orders whose cane has fully arrived in the files.
+        // Not from the run: a run made on old files carries a pattern of zeros,
+        // which would print as confident zeros for every day still to come.
+        let pattern: number[] | null = null;
+        if (lastPurchaseDay) {
+            let x = 0; const a = [0, 0, 0, 0];
+            for (let k = 3; k < 10; k++) {
+                const key = addDays(lastPurchaseDay, -k).toISOString().slice(0, 10);
+                const qty = indentByDay.get(key) || 0, got = arrivalsByDay.get(key);
+                if (qty <= 0 || !got) continue;
+                x += qty; for (let l = 0; l < 4; l++) a[l] += got[l];
+            }
+            if (x > 0) pattern = a.map(v => v / x);
+        }
+
         for (let i = -3; i <= 3; i++) {
             const loopDate = addDays(currentDate, i);
             const issueDate = addDays(loopDate, -deliveryLagDays);
             const isForecastRow = i === 3;
-            
+
             let status: 'Fully Open' | 'Partially Open' | 'Closed' | 'Recommendation' = 'Partially Open';
             if (isForecastRow) status = 'Recommendation';
-            else if (loopDate >= currentDate) status = 'Fully Open'; 
-            else if (i < 0) status = 'Partially Open'; 
+            else if (loopDate >= currentDate) status = 'Fully Open';
+            else if (i < 0) status = 'Partially Open';
 
-            const aggRow = aggregatedMatrix.get(loopDate.toISOString());
-
-            let indentQty = aggRow ? aggRow.indentQty : 0;
-            if (indentQty === 0 && !isForecastRow) {
-                 indentQty = indentData.data
-                    .filter(item => selectedScope === 'all' || getValue(item, ['Code']).trim() === selectedScope)
-                    .reduce((sum, item) => {
-                        const d = parseDate(getValue(item, ['Indent Date']));
-                        return (d && isSameDay(d, loopDate)) ? sum + (parseFloat(getValue(item, ['Qty in Qtls', 'Qty'])) || 0) : sum;
-                    }, 0);
+            if (isForecastRow) {
+                // The recommendation is the run's own: its indent and forecast.
+                const aggRow = aggregatedMatrix.get(loopDate.toISOString());
+                unifiedLifecycleData.push({
+                    knownFromRun: Boolean(aggRow),
+                    indentDate: loopDate, issueDate, status,
+                    indentQty: aggRow ? aggRow.indentQty : 0,
+                    arrivedQty: aggRow ? aggRow.arrivedQty : 0,
+                    distribution: aggRow
+                        ? { d1: aggRow.d1, d2: aggRow.d2, d3: aggRow.d3, d4: aggRow.d4 }
+                        : { d1: { qty: null, type: 'Unknown' }, d2: { qty: null, type: 'Unknown' }, d3: { qty: null, type: 'Unknown' }, d4: { qty: null, type: 'Unknown' } },
+                });
+                continue;
             }
 
-            const arrivedQty = aggRow ? aggRow.arrivedQty : 0;
-
-            // A day with no row in the saved matrix has no arrival breakdown at
-            // all — the indent for it had not been placed when the calculation
-            // ran. Four zeros claim the opposite: that the order exists and
-            // nothing is expected against it. Mark it unknown instead, and the
-            // table prints a dash.
-            const distribution = aggRow ? {
-                d1: aggRow.d1, d2: aggRow.d2, d3: aggRow.d3, d4: aggRow.d4
-            } : {
-                d1: { qty: null, type: 'Unknown' }, d2: { qty: null, type: 'Unknown' },
-                d3: { qty: null, type: 'Unknown' }, d4: { qty: null, type: 'Unknown' },
-            };
-            const knownFromRun = Boolean(aggRow);
-
+            const indentQty = indentByDay.get(loopDate.toISOString().slice(0, 10)) || 0;
+            const seen = arrivalsByDay.get(loopDate.toISOString().slice(0, 10)) || [0, 0, 0, 0];
+            let arrivedQty = 0;
+            const cells = [0, 1, 2, 3].map(lag => {
+                const day = addDays(loopDate, lag);
+                if (lastPurchaseDay && day.getTime() <= lastPurchaseDay.getTime()) {
+                    arrivedQty += seen[lag];
+                    return { qty: seen[lag], type: 'Actual' as const };
+                }
+                // Not in the purchase file yet: forecast, unless there is no indent to forecast from.
+                return indentQty > 0 && pattern
+                    ? { qty: indentQty * pattern[lag], type: 'Forecast' as const }
+                    : { qty: null, type: 'Unknown' as const };
+            });
             unifiedLifecycleData.push({
-                knownFromRun,
-                indentDate: loopDate, issueDate, status, indentQty, arrivedQty, distribution
+                knownFromRun: indentQty > 0,
+                indentDate: loopDate, issueDate, status, indentQty, arrivedQty,
+                distribution: { d1: cells[0], d2: cells[1], d3: cells[2], d4: cells[3] },
             });
         }
 
