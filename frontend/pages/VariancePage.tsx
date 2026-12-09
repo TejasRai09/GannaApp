@@ -99,8 +99,9 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
     // 7-day window only ever holds about five, as its last three days are
     // still arriving.
     const [days, setDays] = useState(30);
-    // The improved app first; the old app's record one click away.
-    const [view, setView] = useState<'improved' | 'asran'>('improved');
+    // The current method. Its predictions from 8 Dec 2026 on, and for earlier
+    // days its re-run; the earlier method's record stays in the database.
+    const view = 'improved' as const;
     const [score, setScore] = useState<Scorecard | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -177,7 +178,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                 d.appArrived, d.appMiss, ratio(d.appMiss, d.requirement), predominant(d.winner),
             ]);
             const iso = (dt: Date) => dt.toISOString().slice(0, 10);
-            downloadXlsx(`Scorecard_${view === 'improved' ? 'Improved_App' : 'Old_App'}_${iso(from)}_to_${iso(to)}.xlsx`, [
+            downloadXlsx(`Scorecard_${iso(from)}_to_${iso(to)}.xlsx`, [
                 { name: 'Centre wise', columns: centreCols, rows: centreRows },
                 { name: 'Day wise', columns: dayCols, rows: dayRows },
                 { name: 'About', columns: [{ header: 'Item', kind: 'text', width: 22 }, { header: 'Value', kind: 'text', width: 90 }], rows: [
@@ -222,7 +223,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                             <BarChart3 size={22} /> Variance &amp; Scorecard
                             <span
                                 className="text-slate-300 hover:text-slate-500 cursor-help"
-                                title="Both orders are measured against the requirement. The app's order is scored at the delivery rate actually observed that day, so conditions affect both sides equally and only the ordering decision is left."
+                                title="Both orders are measured against the requirement. The app's order is scored at the delivery rate actually observed that day, so conditions affect both sides equally and only the ordering decision is left. Days before 8 Dec 2026 are a re-run of the current method on the files as they stood each morning."
                             >
                                 <Target size={15} />
                             </span>
@@ -258,27 +259,6 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                             <Download size={15} /> {downloading ? 'Preparing…' : 'Download Excel'}
                         </button>
                     </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3">
-                    <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1" role="tablist">
-                        {([['improved', 'Improved app'], ['asran', 'Old app, as it ran']] as const).map(([v, label]) => (
-                            <button
-                                key={v}
-                                role="tab"
-                                aria-selected={view === v}
-                                onClick={() => setView(v)}
-                                className={`px-3 py-1.5 text-sm font-semibold rounded-md ${view === v ? 'bg-[#003580] text-white' : 'text-slate-600 hover:bg-slate-100'}`}
-                            >
-                                {label}
-                            </button>
-                        ))}
-                    </div>
-                    <span className="text-xs text-slate-500">
-                        {view === 'improved'
-                            ? 'Method live since 8 Dec 2026. Earlier days are a re-run on the files as they stood each morning.'
-                            : 'What the app actually recommended each morning, before 8 Dec 2026 with the earlier method.'}
-                    </span>
                 </div>
 
                 {error && (
