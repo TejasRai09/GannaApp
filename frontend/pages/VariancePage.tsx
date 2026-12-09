@@ -143,28 +143,22 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                 { header: 'Plant Team Error (3) = (2) − (1)', kind: 'int', width: 16 },
                 { header: 'Plant Team Error % (4) = (3) ÷ (1)', kind: 'pct', width: 16 },
                 { header: 'Plant Team Indent (a)', kind: 'int' },
-                { header: 'ML Arrival Rate (b)', kind: 'pct' },
-                { header: 'ML Predicted Arrival (5) = (a) × (b)', kind: 'int', width: 18 },
-                { header: 'ML Error (6) = (2) − (5)', kind: 'int' },
-                { header: 'ML Error % (7) = (6) ÷ (5)', kind: 'pct' },
+                { header: 'Arrival Rate (b) = (2) ÷ (a)', kind: 'pct', width: 14 },
                 { header: 'App Indent (c)', kind: 'int' },
-                { header: 'Actual Arrival Rate (d) = (2) ÷ (a)', kind: 'pct', width: 16 },
-                { header: 'App: Would Have Arrived (8) = (c) × (d)', kind: 'int', width: 20 },
-                { header: 'App Error (9) = (8) − (1)', kind: 'int' },
-                { header: 'App Error % (10) = (9) ÷ (1)', kind: 'pct' },
+                { header: 'App: Would Have Arrived (5) = (c) × (b)', kind: 'int', width: 20 },
+                { header: 'App Error (6) = (5) − (1)', kind: 'int' },
+                { header: 'App Error % (7) = (6) ÷ (1)', kind: 'pct' },
                 { header: 'Predominant', kind: 'text', width: 12 },
             ];
             const centreRows = rows.map(r => {
                 const req = num(r.requirement) ?? 0, recv = num(r.actual_arrival) ?? 0;
-                const ind = num(r.actual_indent) ?? 0, rate = num(r.ml_rate), app = num(r.app_indent) ?? 0;
-                const pred = rate === null ? null : ind * rate;
+                const ind = num(r.actual_indent) ?? 0, app = num(r.app_indent) ?? 0;
                 const actRate = ratio(recv, ind);
                 const appArr = actRate === null ? null : app * actRate;
                 const pErr = recv - req, aErr = appArr === null ? null : appArr - req;
                 const pred_ = aErr === null ? '' : Math.abs(aErr) < Math.abs(pErr) ? 'App' : Math.abs(pErr) < Math.abs(aErr) ? 'Plant Team' : 'Level';
                 return [r.delivery_date, String(r.centre_id), r.centre_name ?? '', r.is_gate ? 'Gate' : 'Centre',
-                    req, recv, pErr, ratio(pErr, req), ind, rate, pred, pred === null ? null : recv - pred,
-                    pred === null ? null : ratio(recv - pred, pred), app, actRate, appArr, aErr,
+                    req, recv, pErr, ratio(pErr, req), ind, actRate, app, appArr, aErr,
                     aErr === null ? null : ratio(aErr, req), pred_];
             });
             const dayCols: XlsxColumn[] = [
@@ -173,17 +167,13 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                 { header: 'Actual Receipt (2)', kind: 'int' },
                 { header: 'Plant Team Error (3) = (2) − (1)', kind: 'int', width: 16 },
                 { header: 'Plant Team Error % (4) = (3) ÷ (1)', kind: 'pct', width: 16 },
-                { header: 'ML Predicted Arrival (5)', kind: 'int', width: 16 },
-                { header: 'ML Error (6) = (2) − (5)', kind: 'int' },
-                { header: 'ML Error % (7) = (6) ÷ (5)', kind: 'pct' },
-                { header: 'App: Would Have Arrived (8)', kind: 'int', width: 18 },
-                { header: 'App Error (9) = (8) − (1)', kind: 'int' },
-                { header: 'App Error % (10) = (9) ÷ (1)', kind: 'pct' },
+                { header: 'App: Would Have Arrived (5)', kind: 'int', width: 18 },
+                { header: 'App Error (6) = (5) − (1)', kind: 'int' },
+                { header: 'App Error % (7) = (6) ÷ (1)', kind: 'pct' },
                 { header: 'Predominant', kind: 'text', width: 12 },
             ];
             const dayRows = score.byDay.map(d => [
                 String(d.deliveryDate).slice(0, 10), d.requirement, d.arrived, d.plantMiss, ratio(d.plantMiss, d.requirement),
-                d.mlPredicted, d.arrived - d.mlPredicted, ratio(d.arrived - d.mlPredicted, d.mlPredicted),
                 d.appArrived, d.appMiss, ratio(d.appMiss, d.requirement), predominant(d.winner),
             ]);
             const iso = (dt: Date) => dt.toISOString().slice(0, 10);
@@ -193,7 +183,6 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                 { name: 'About', columns: [{ header: 'Item', kind: 'text', width: 22 }, { header: 'Value', kind: 'text', width: 90 }], rows: [
                     ['View', view === 'improved' ? 'Improved app: method live since 8 Dec 2026; earlier days are a re-run on the files as they stood each morning' : 'Old app, as it ran: what the app recommended each morning'],
                     ['Period', `${iso(from)} to ${iso(to)}; only delivery days whose cane has finished arriving`],
-                    ['ML Predicted Arrival', "The plant team's indent times the share the app expected to arrive"],
                     ['App: Would Have Arrived', "The app's indent times the share of the plant team's indent that actually arrived"],
                 ] },
             ]);
@@ -383,18 +372,14 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                         <ColHead name="Actual Receipt" formula="(2)" title="Cane that actually arrived against the plant team's indent" />
                                         <ColHead name="Plant Team Error" formula="(3) = (2) − (1)" className="bg-emerald-50" />
                                         <ColHead name="Plant Team Error %" formula="(4) = (3) ÷ (1)" className="bg-emerald-50" />
-                                        <ColHead name="ML Predicted Arrival" formula="(5)" title="What the app expected the plant team's own indent to bring: their indent times the app's arrival rate" />
-                                        <ColHead name="ML Error" formula="(6) = (2) − (5)" className="bg-sky-50" />
-                                        <ColHead name="ML Error %" formula="(7) = (6) ÷ (5)" className="bg-sky-50" />
-                                        <ColHead name="App: Would Have Arrived" formula="(8)" title="Cane the app's indent would have brought had the plant team indented it, at each centre's arrival rate that day" />
-                                        <ColHead name="App Error" formula="(9) = (8) − (1)" className="bg-indigo-50" />
-                                        <ColHead name="App Error %" formula="(10) = (9) ÷ (1)" className="bg-indigo-50" />
+                                        <ColHead name="App: Would Have Arrived" formula="(5)" title="Cane the app's indent would have brought had the plant team indented it, at each centre's arrival rate that day" />
+                                        <ColHead name="App Error" formula="(6) = (5) − (1)" className="bg-indigo-50" />
+                                        <ColHead name="App Error %" formula="(7) = (6) ÷ (1)" className="bg-indigo-50" />
                                         <th className="px-3 py-2 text-right font-semibold align-bottom">Predominant</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {score.byDay.map((d: ScorecardDay) => {
-                                        const mlErr = d.arrived - d.mlPredicted;
                                         return (
                                             <tr key={d.deliveryDate} className="border-b border-slate-100 hover:bg-slate-50">
                                                 <td className="px-3 py-2.5 whitespace-nowrap text-slate-600 font-medium">{formatDateGB(d.deliveryDate)}</td>
@@ -402,9 +387,6 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                                 <td className="px-3 py-2.5 text-right text-slate-700">{fmt(d.arrived)}</td>
                                                 <td className={`px-3 py-2.5 text-right font-semibold bg-emerald-50/50 ${missTone(d.plantMiss)}`}>{fmtSigned(d.plantMiss)}</td>
                                                 <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${missTone(d.plantMiss)}`}>{fmtPctSigned(ratio(d.plantMiss, d.requirement))}</td>
-                                                <td className="px-3 py-2.5 text-right text-slate-700">{fmt(d.mlPredicted)}</td>
-                                                <td className={`px-3 py-2.5 text-right font-semibold bg-sky-50/50 ${missTone(mlErr)}`}>{fmtSigned(mlErr)}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-sky-50/50 ${missTone(mlErr)}`}>{fmtPctSigned(ratio(mlErr, d.mlPredicted))}</td>
                                                 <td className="px-3 py-2.5 text-right text-slate-700">{fmt(d.appArrived)}</td>
                                                 <td className={`px-3 py-2.5 text-right font-semibold bg-indigo-50/50 ${missTone(d.appMiss)}`}>{fmtSigned(d.appMiss)}</td>
                                                 <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${missTone(d.appMiss)}`}>{fmtPctSigned(ratio(d.appMiss, d.requirement))}</td>
@@ -440,18 +422,14 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                         <th className="px-3 py-2 text-right font-semibold align-bottom" title="Share of the plant team's indent that arrived">Arrival Rate</th>
                                         <ColHead name="Plant Team Error" formula="(3) = (2) − (1)" className="bg-emerald-50" />
                                         <ColHead name="Plant Team Error %" formula="(4) = (3) ÷ (1)" className="bg-emerald-50" />
-                                        <ColHead name="ML Predicted Arrival" formula="(5)" />
-                                        <ColHead name="ML Error" formula="(6) = (2) − (5)" className="bg-sky-50" />
-                                        <ColHead name="ML Error %" formula="(7) = (6) ÷ (5)" className="bg-sky-50" />
-                                        <ColHead name="App: Would Have Arrived" formula="(8)" />
-                                        <ColHead name="App Error" formula="(9) = (8) − (1)" className="bg-indigo-50" />
-                                        <ColHead name="App Error %" formula="(10) = (9) ÷ (1)" className="bg-indigo-50" />
+                                        <ColHead name="App: Would Have Arrived" formula="(5)" />
+                                        <ColHead name="App Error" formula="(6) = (5) − (1)" className="bg-indigo-50" />
+                                        <ColHead name="App Error %" formula="(7) = (6) ÷ (1)" className="bg-indigo-50" />
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {score.byCentre.map((c: ScorecardCentre) => {
                                         const rate = yieldPct(c.arrived, c.ordered);
-                                        const mlErr = c.arrived - c.mlPredicted;
                                         return (
                                             <tr key={c.centreId} className="border-b border-slate-100 hover:bg-slate-50">
                                                 <td className="px-3 py-2.5 font-medium text-slate-800">
@@ -463,9 +441,6 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                                 <td className="px-3 py-2.5 text-right text-sky-800">{rate === null ? '—' : `${rate.toFixed(0)}%`}</td>
                                                 <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${missTone(c.plantMiss)}`}>{fmtSigned(c.plantMiss)}</td>
                                                 <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${missTone(c.plantMiss)}`}>{fmtPctSigned(ratio(c.plantMiss, c.requirement))}</td>
-                                                <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.mlPredicted)}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-sky-50/50 ${missTone(mlErr)}`}>{fmtSigned(mlErr)}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-sky-50/50 ${missTone(mlErr)}`}>{fmtPctSigned(ratio(mlErr, c.mlPredicted))}</td>
                                                 <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.appArrived)}</td>
                                                 <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${missTone(c.appMiss)}`}>{fmtSigned(c.appMiss)}</td>
                                                 <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${missTone(c.appMiss)}`}>{fmtPctSigned(ratio(c.appMiss, c.requirement))}</td>
