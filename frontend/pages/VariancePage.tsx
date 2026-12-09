@@ -33,7 +33,7 @@ import { useAuth } from '../context/AuthContext';
 import { addDays, formatDateGB } from '../services/dateUtils';
 import {
     getScorecard, getScorecardRows, fulfilmentPct, biasPct, yieldPct,
-    type Scorecard, type ScorecardDay, type ScorecardCentre,
+    type Scorecard, type ScorecardDay, type ScorecardRow,
 } from '../services/feedbackService';
 import { downloadXlsx, type XlsxColumn } from '../services/xlsxWriter';
 import type { Page } from '../App';
@@ -71,6 +71,48 @@ const ColHead: React.FC<{ name: string; formula: string; className?: string; tit
 );
 
 const missTone = (v: number) => (v < 0 ? 'text-red-600' : 'text-amber-700');
+
+const num = (v: any): number => (v === null || v === undefined || v === '' ? 0 : Number(v));
+
+/** One centre on one delivery date, with every figure the page and the Excel show. */
+interface CentreFigures {
+    date: string; code: string; name: string; isGate: boolean;
+    required: number; receipt: number; plantIndent: number; appIndent: number; appArrived: number;
+}
+const toFigures = (r: ScorecardRow): CentreFigures => {
+    const receipt = num(r.actual_arrival), plantIndent = num(r.actual_indent), appIndent = num(r.app_indent);
+    return {
+        date: r.delivery_date, code: String(r.centre_id), name: r.centre_name ?? String(r.centre_id), isGate: !!r.is_gate,
+        required: num(r.requirement), receipt, plantIndent, appIndent,
+        // The app's indent at the share of the plant team's indent that arrived.
+        appArrived: plantIndent > 0 ? appIndent * (receipt / plantIndent) : 0,
+    };
+};
+const verdict = (plantErr: number, appErr: number) =>
+    Math.abs(appErr) < Math.abs(plantErr) ? 'App' : Math.abs(plantErr) < Math.abs(appErr) ? 'Plant Team' : 'Level';
+
+const CENTRE_COLS: XlsxColumn[] = [
+    { header: 'Delivery Date', kind: 'text', width: 13 },
+    { header: 'Centre Code', kind: 'text', width: 9 },
+    { header: 'Centre Name', kind: 'text', width: 24 },
+    { header: 'Gate / Centre', kind: 'text', width: 10 },
+    { header: 'Required (1)', kind: 'int' },
+    { header: 'Actual Receipt (2)', kind: 'int' },
+    { header: 'Plant Team Error (3) = (2) − (1)', kind: 'int', width: 16 },
+    { header: 'Plant Team Error % (4) = (3) ÷ (1)', kind: 'pct', width: 16 },
+    { header: 'Plant Team Indent (a)', kind: 'int' },
+    { header: 'Arrival Rate (b) = (2) ÷ (a)', kind: 'pct', width: 14 },
+    { header: 'App Indent (c)', kind: 'int' },
+    { header: 'App: Would Have Arrived (5) = (c) × (b)', kind: 'int', width: 20 },
+    { header: 'App Error (6) = (5) − (1)', kind: 'int' },
+    { header: 'App Error % (7) = (6) ÷ (1)', kind: 'pct' },
+    { header: 'Predominant', kind: 'text', width: 12 },
+];
+const centreSheetRow = (f: CentreFigures) => {
+    const pErr = f.receipt - f.required, aErr = f.appArrived - f.required;
+    return [f.date, f.code, f.name, f.isGate ? 'Gate' : 'Centre', f.required, f.receipt, pErr, ratio(pErr, f.required),
+        f.plantIndent, ratio(f.receipt, f.plantIndent), f.appIndent, f.appArrived, aErr, ratio(aErr, f.required), verdict(pErr, aErr)];
+};
 const predominant = (w: 'app' | 'plant' | 'tie') => (w === 'app' ? 'App' : w === 'plant' ? 'Plant Team' : 'Level');
 
 const Pct: React.FC<{ v: number | null; bold?: boolean }> = ({ v, bold }) => {
@@ -103,6 +145,9 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
     // days its re-run; the earlier method's record stays in the database.
     const view = 'improved' as const;
     const [score, setScore] = useState<Scorecard | null>(null);
+    const [rows, setRows] = useState<ScorecardRow[]>([]);
+    /** Delivery date shown in the By centre table, or 'all' for the period. */
+    const [centreDate, setCentreDate] = useState<string>('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -116,7 +161,9 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
         setLoading(true);
         setError(null);
         try {
-            setScore(await getScorecard(token, from, to, view));
+            const [sc, rs] = await Promise.all([getScorecard(token, from, to, view), getScorecardRows(token, from, to, view)]);
+            setScore(sc);
+            setRows(rs.rows);
         } catch (e: any) {
             setError(e?.message || 'Could not load the comparison');
         } finally {
@@ -126,42 +173,31 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
 
     useEffect(() => { load(); }, [load]);
 
-    // Centre-wise Excel: exactly the rows the page sums, with every step shown.
+    const figures = useMemo(() => rows.map(toFigures), [rows]);
+    const centreDates = useMemo(() => [...new Set(figures.map(f => f.date))].sort().reverse(), [figures]);
+    // Open on the latest delivery date; keep the choice while it still exists.
+    useEffect(() => {
+        if (centreDate !== 'all' && !centreDates.includes(centreDate)) setCentreDate(centreDates[0] ?? 'all');
+    }, [centreDates, centreDate]);
+    const centreTable = useMemo(() => {
+        const by = new Map<string, CentreFigures>();
+        for (const f of figures) {
+            if (centreDate !== 'all' && f.date !== centreDate) continue;
+            const e = by.get(f.code);
+            if (!e) { by.set(f.code, { ...f }); continue; }
+            e.required += f.required; e.receipt += f.receipt; e.plantIndent += f.plantIndent;
+            e.appIndent += f.appIndent; e.appArrived += f.appArrived;
+        }
+        return [...by.values()].sort((x, y) => y.required - x.required);
+    }, [figures, centreDate]);
+
+    const iso = (dt: Date) => dt.toISOString().slice(0, 10);
     const [downloading, setDownloading] = useState(false);
-    const downloadExcel = useCallback(async () => {
-        if (!token || !score) return;
+    // Whole scorecard: centre by date, day totals, and what the columns mean.
+    const downloadExcel = useCallback(() => {
+        if (!score) return;
         setDownloading(true);
         try {
-            const { rows } = await getScorecardRows(token, from, to, view);
-            const num = (v: any) => (v === null || v === undefined || v === '' ? null : Number(v));
-            const centreCols: XlsxColumn[] = [
-                { header: 'Delivery Date', kind: 'text', width: 13 },
-                { header: 'Centre Code', kind: 'text', width: 9 },
-                { header: 'Centre Name', kind: 'text', width: 24 },
-                { header: 'Gate / Centre', kind: 'text', width: 10 },
-                { header: 'Required (1)', kind: 'int' },
-                { header: 'Actual Receipt (2)', kind: 'int' },
-                { header: 'Plant Team Error (3) = (2) − (1)', kind: 'int', width: 16 },
-                { header: 'Plant Team Error % (4) = (3) ÷ (1)', kind: 'pct', width: 16 },
-                { header: 'Plant Team Indent (a)', kind: 'int' },
-                { header: 'Arrival Rate (b) = (2) ÷ (a)', kind: 'pct', width: 14 },
-                { header: 'App Indent (c)', kind: 'int' },
-                { header: 'App: Would Have Arrived (5) = (c) × (b)', kind: 'int', width: 20 },
-                { header: 'App Error (6) = (5) − (1)', kind: 'int' },
-                { header: 'App Error % (7) = (6) ÷ (1)', kind: 'pct' },
-                { header: 'Predominant', kind: 'text', width: 12 },
-            ];
-            const centreRows = rows.map(r => {
-                const req = num(r.requirement) ?? 0, recv = num(r.actual_arrival) ?? 0;
-                const ind = num(r.actual_indent) ?? 0, app = num(r.app_indent) ?? 0;
-                const actRate = ratio(recv, ind);
-                const appArr = actRate === null ? null : app * actRate;
-                const pErr = recv - req, aErr = appArr === null ? null : appArr - req;
-                const pred_ = aErr === null ? '' : Math.abs(aErr) < Math.abs(pErr) ? 'App' : Math.abs(pErr) < Math.abs(aErr) ? 'Plant Team' : 'Level';
-                return [r.delivery_date, String(r.centre_id), r.centre_name ?? '', r.is_gate ? 'Gate' : 'Centre',
-                    req, recv, pErr, ratio(pErr, req), ind, actRate, app, appArr, aErr,
-                    aErr === null ? null : ratio(aErr, req), pred_];
-            });
             const dayCols: XlsxColumn[] = [
                 { header: 'Delivery Date', kind: 'text', width: 13 },
                 { header: 'Required (1)', kind: 'int' },
@@ -177,12 +213,11 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                 String(d.deliveryDate).slice(0, 10), d.requirement, d.arrived, d.plantMiss, ratio(d.plantMiss, d.requirement),
                 d.appArrived, d.appMiss, ratio(d.appMiss, d.requirement), predominant(d.winner),
             ]);
-            const iso = (dt: Date) => dt.toISOString().slice(0, 10);
             downloadXlsx(`Scorecard_${iso(from)}_to_${iso(to)}.xlsx`, [
-                { name: 'Centre wise', columns: centreCols, rows: centreRows },
+                { name: 'Centre wise', columns: CENTRE_COLS, rows: figures.map(centreSheetRow) },
                 { name: 'Day wise', columns: dayCols, rows: dayRows },
                 { name: 'About', columns: [{ header: 'Item', kind: 'text', width: 22 }, { header: 'Value', kind: 'text', width: 90 }], rows: [
-                    ['View', view === 'improved' ? 'Improved app: method live since 8 Dec 2026; earlier days are a re-run on the files as they stood each morning' : 'Old app, as it ran: what the app recommended each morning'],
+                    ['Method', 'The method live since 8 Dec 2026; earlier days are a re-run on the files as they stood each morning'],
                     ['Period', `${iso(from)} to ${iso(to)}; only delivery days whose cane has finished arriving`],
                     ['App: Would Have Arrived', "The app's indent times the share of the plant team's indent that actually arrived"],
                 ] },
@@ -192,7 +227,13 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
         } finally {
             setDownloading(false);
         }
-    }, [token, score, from, to, view]);
+    }, [score, figures, from, to]);
+    // The By centre table as shown: one date, or every date of the period.
+    const downloadCentres = useCallback(() => {
+        const pick = centreDate === 'all' ? figures : figures.filter(f => f.date === centreDate);
+        const label = centreDate === 'all' ? `${iso(from)}_to_${iso(to)}` : centreDate;
+        downloadXlsx(`Centres_${label}.xlsx`, [{ name: 'Centre wise', columns: CENTRE_COLS, rows: pick.map(centreSheetRow) }]);
+    }, [figures, centreDate, from, to]);
 
     const o = score?.overall;
     const appAcc = o ? fulfilmentPct(o.appAbsError, o.requirement) : null;
@@ -384,14 +425,35 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                     </div>
                 )}
 
-                {/* Per centre — diagnostic only */}
-                {score && score.byCentre.length > 0 && (
+                {/* Per centre, for one delivery date or the whole period */}
+                {figures.length > 0 && (
                     <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
-                        <h2 className="text-lg font-bold text-slate-900 mb-1">By centre</h2>
-                        <p className="text-xs text-slate-500 mb-3"
-                           title="The per-centre requirement is the app's own split of the mill total, so a centre looking short may simply have been allocated differently. Useful for spotting consistent under-delivery.">
-                            Diagnostic only — the verdict above is built on day totals.
-                        </p>
+                        <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+                            <div>
+                                <h2 className="text-lg font-bold text-slate-900 mb-1">By centre</h2>
+                                <p className="text-xs text-slate-500"
+                                   title="The per-centre requirement is the app's own split of the mill total, so a centre looking short may simply have been allocated differently. Useful for spotting consistent under-delivery.">
+                                    Diagnostic only — the verdict above is built on day totals.
+                                </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <select
+                                    value={centreDate}
+                                    onChange={(e) => setCentreDate(e.target.value)}
+                                    className="px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white"
+                                    aria-label="Delivery date"
+                                >
+                                    {centreDates.map(d => <option key={d} value={d}>{formatDateGB(d)}</option>)}
+                                    <option value="all">All dates</option>
+                                </select>
+                                <button
+                                    onClick={downloadCentres}
+                                    className="flex items-center gap-2 px-3 py-2 bg-[#003580] text-white font-semibold text-sm rounded-lg hover:bg-[#002a66]"
+                                >
+                                    <Download size={15} /> Download Excel
+                                </button>
+                            </div>
+                        </div>
                         <div className="overflow-auto max-h-[420px] border rounded-lg">
                             <table className="w-full text-sm text-left">
                                 <thead className="text-xs text-slate-600 uppercase bg-slate-50 sticky top-0 border-b">
@@ -408,22 +470,23 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {score.byCentre.map((c: ScorecardCentre) => {
-                                        const rate = yieldPct(c.arrived, c.ordered);
+                                    {centreTable.map(c => {
+                                        const plantErr = c.receipt - c.required, appErr = c.appArrived - c.required;
+                                        const rate = ratio(c.receipt, c.plantIndent);
                                         return (
-                                            <tr key={c.centreId} className="border-b border-slate-100 hover:bg-slate-50">
+                                            <tr key={c.code} className="border-b border-slate-100 hover:bg-slate-50">
                                                 <td className="px-3 py-2.5 font-medium text-slate-800">
-                                                    {c.centreName || c.centreId}
+                                                    {c.name}
                                                     {c.isGate && <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 font-semibold">GATE</span>}
                                                 </td>
-                                                <td className="px-3 py-2.5 text-right text-slate-700">{fmt(c.requirement)}</td>
-                                                <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.arrived)}</td>
-                                                <td className="px-3 py-2.5 text-right text-sky-800">{rate === null ? '—' : `${rate.toFixed(0)}%`}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${missTone(c.plantMiss)}`}>{fmtSigned(c.plantMiss)}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${missTone(c.plantMiss)}`}>{fmtPctSigned(ratio(c.plantMiss, c.requirement))}</td>
+                                                <td className="px-3 py-2.5 text-right text-slate-700">{fmt(c.required)}</td>
+                                                <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.receipt)}</td>
+                                                <td className="px-3 py-2.5 text-right text-sky-800">{rate === null ? '—' : `${(rate * 100).toFixed(0)}%`}</td>
+                                                <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${missTone(plantErr)}`}>{fmtSigned(plantErr)}</td>
+                                                <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${missTone(plantErr)}`}>{fmtPctSigned(ratio(plantErr, c.required))}</td>
                                                 <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.appArrived)}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${missTone(c.appMiss)}`}>{fmtSigned(c.appMiss)}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${missTone(c.appMiss)}`}>{fmtPctSigned(ratio(c.appMiss, c.requirement))}</td>
+                                                <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${missTone(appErr)}`}>{fmtSigned(appErr)}</td>
+                                                <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${missTone(appErr)}`}>{fmtPctSigned(ratio(appErr, c.required))}</td>
                                             </tr>
                                         );
                                     })}
