@@ -49,11 +49,11 @@ const MIN_DAYS = 10;
 const fmt = (v: number | null | undefined, dp = 0) =>
     v === null || v === undefined || !Number.isFinite(v)
         ? '—'
-        : v.toLocaleString(undefined, { maximumFractionDigits: dp });
+        : v.toLocaleString('en-IN', { maximumFractionDigits: dp });
 
 /** Signed quantity with an explicit sign, so short and over never look alike. */
 const fmtSigned = (v: number) =>
-    !Number.isFinite(v) ? '—' : `${v > 0 ? '+' : ''}${Math.round(v).toLocaleString()}`;
+    !Number.isFinite(v) ? '—' : `${v > 0 ? '+' : ''}${Math.round(v).toLocaleString('en-IN')}`;
 
 /** a / b, or null when b is not a usable denominator. */
 const ratio = (a: number, b: number): number | null => (Number.isFinite(a) && b > 0 ? a / b : null);
@@ -128,10 +128,11 @@ const Pct: React.FC<{ v: number | null; bold?: boolean }> = ({ v, bold }) => {
  */
 const Direction: React.FC<{ pct: number | null }> = ({ pct }) => {
     if (pct === null) return null;
-    if (Math.abs(pct) < 1) return <span className="text-slate-500">on target</span>;
+    const v = Math.abs(pct).toFixed(1);
+    if (v === '0.0') return <span className="text-slate-500">overall same as required</span>;
     return pct > 0
-        ? <span className="text-amber-700">{pct.toFixed(1)}% more cane than needed</span>
-        : <span className="text-red-600">{Math.abs(pct).toFixed(1)}% short of requirement</span>;
+        ? <span className="text-amber-700">overall {v}% more than required</span>
+        : <span className="text-red-600">overall {v}% less than required</span>;
 };
 
 export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
