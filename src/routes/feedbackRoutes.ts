@@ -390,7 +390,7 @@ async function readScorecard(orgId: number, from: string, to: string, view: Scor
       `SELECT DATE_FORMAT(src.delivery_date, '%Y-%m-%d') AS day, src.centre_id, src.centre_name, src.is_gate,
               src.requirement, src.app_indent, src.actual_arrival,
               JSON_EXTRACT(runs.inputs_json, '$.centerMapping') AS centre_mapping,
-              COALESCE(JSON_UNQUOTE(JSON_EXTRACT(runs.inputs_json, '$.deliveryLagDays')), settings.delivery_lag_days, 3) AS lag,
+              COALESCE(JSON_UNQUOTE(JSON_EXTRACT(runs.inputs_json, '$.deliveryLagDays')), settings.delivery_lag_days, 3) AS delivery_lag_days,
               JSON_UNQUOTE(JSON_EXTRACT(runs.inputs_json, '$.currentDate')) AS decision_day,
               JSON_UNQUOTE(JSON_EXTRACT(runs.inputs_json, '$.availableStockGate')) AS stock_gate,
               JSON_UNQUOTE(JSON_EXTRACT(runs.inputs_json, '$.availableStockCentre')) AS stock_centre,
@@ -411,7 +411,7 @@ async function readScorecard(orgId: number, from: string, to: string, view: Scor
   ]));
   const stockDates = datedYardStock(filesByType.get('YARD_BALANCE') ?? []);
   const eligible = view === 'asran' ? forecastRows : forecastRows.filter((row: any) => {
-    const lag = Number(row.lag);
+    const lag = Number(row.delivery_lag_days);
     if (!Number.isInteger(lag) || lag < 0 || lag > 14) return false;
     const decision = shiftDeliveryDate(row.day, -lag);
     return stockDates.has(decision) || (Boolean(Number(row.archived))
