@@ -83,10 +83,8 @@
 }
 
 .dashboard-hero {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: end;
-    gap: 24px;
+    display: flex;
+    align-items: center;
     padding: 28px 32px;
     min-height: 218px;
     border-radius: 20px;
@@ -152,24 +150,6 @@
 .dashboard-action-primary { background: #b4ebd1; color: #133527; border-color: #b4ebd1; }
 .dashboard-action-primary:hover { background: #d3f3e2; }
 .dashboard-action:focus-visible { outline: 2px solid #b4ebd1; outline-offset: 3px; }
-
-.dashboard-season {
-    min-width: 260px;
-    width: clamp(260px, 24vw, 330px);
-    padding: 16px 18px;
-    border: 1px solid rgb(226 243 254 / 29%);
-    border-radius: 15px;
-    background: rgb(15 34 49 / 88%);
-}
-
-.dashboard-season-day {
-    margin-top: 3px;
-    font-size: clamp(1.4rem, 3vw, 2rem);
-    font-weight: 730;
-    letter-spacing: -.04em;
-    line-height: 1.25;
-    font-variant-numeric: tabular-nums;
-}
 
 .dashboard-panel {
     border: 1px solid var(--dashboard-border);
@@ -296,15 +276,12 @@
     .dashboard-frame { width: calc(100% - 32px); }
     .dashboard-main { padding-top: 16px; }
     .dashboard-hero {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 18px;
         padding: 22px;
         background-image:
             linear-gradient(100deg, #12283c 4%, rgb(18 40 60 / 95%) 37%, rgb(18 40 60 / 48%) 100%),
             url('/dashboard-sugarcane.webp');
         background-size: cover;
     }
-    .dashboard-season { min-width: 0; width: min(100%, 330px); }
 }
 
 @media (max-width: 460px) {

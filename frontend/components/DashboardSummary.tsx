@@ -113,13 +113,13 @@ const IconChip: React.FC<{ icon: LucideIcon; tone: Tone }> = ({ icon: Icon, tone
  * A label followed by its (i). When the label wraps, the (i) stays on the
  * line with the last word instead of dropping onto a line of its own.
  */
-const Tipped: React.FC<{ text: string; info: React.ReactNode; onDark?: boolean }> = ({ text, info, onDark }) => {
+const Tipped: React.FC<{ text: string; info: React.ReactNode }> = ({ text, info }) => {
     const cut = text.lastIndexOf(' ') + 1;
     return <>
         {text.slice(0, cut)}
         <span className="whitespace-nowrap">
             {text.slice(cut)}{' '}
-            <InfoTip title={text} onDark={onDark}>{info}</InfoTip>
+            <InfoTip title={text}>{info}</InfoTip>
         </span>
     </>;
 };
@@ -143,9 +143,9 @@ const PanelHead: React.FC<{
 );
 
 /** A small capitalised label with its (i). */
-const Label: React.FC<{ text: string; info: React.ReactNode; onDark?: boolean }> = ({ text, info, onDark }) => (
-    <div className={`text-xs font-bold uppercase tracking-wider ${onDark ? 'text-blue-200' : 'text-slate-500'}`}>
-        <Tipped text={text} info={info} onDark={onDark} />
+const Label: React.FC<{ text: string; info: React.ReactNode }> = ({ text, info }) => (
+    <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+        <Tipped text={text} info={info} />
     </div>
 );
 
@@ -455,9 +455,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
     // ── Season and cane received ──
     const season = useMemo(() => {
         const start = isoOf(seasonStart) ?? isoOf(run?.inputs?.plantStartDate) ?? (files.firstPurchase || null);
-        if (!start) return null;
-        const seasonDay = daysFrom(start, todayIso) + 1;
-        if (!files.lastPurchase || files.lastPurchase < start) return { start, seasonDay, received: null };
+        if (!start || !files.lastPurchase || files.lastPurchase < start) return null;
         // A purchase file that starts after the season did is not a season
         // total; name the days it does cover instead.
         const coveredFrom = files.firstPurchase > start ? files.firstPurchase : start;
@@ -473,10 +471,10 @@ export const DashboardSummary: React.FC<Props> = (props) => {
         }
         const lastTotal = lastDays.reduce((s, x) => s + x.qty, 0);
         return {
-            start, seasonDay,
+            start,
             received: { total, days, avg: total / days, coveredFrom, wholeSeason, from, lastDays, perDay: lastTotal / lastDays.length },
         };
-    }, [seasonStart, run, files, todayIso]);
+    }, [seasonStart, run, files]);
 
     // The chart's days: the last month of the purchase file, inside the season.
     const receivedDays = useMemo<ReceivedDay[]>(() => {
@@ -620,15 +618,6 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                     {actions && <div className="dashboard-actions">{actions}</div>}
                 </div>
 
-                {season && (
-                    <div className="dashboard-season">
-                        <Label text="Season to date" onDark info={<p>Season days are counted from the start date.</p>} />
-                        <div className="dashboard-season-day">
-                            {season.seasonDay > 0 ? `Day ${season.seasonDay}` : `Starts ${day(season.start)}`}
-                        </div>
-                        {season.seasonDay > 0 && <p className="mt-2 text-xs font-medium text-blue-100">Started {day(season.start)}</p>}
-                    </div>
-                )}
             </section>
 
             {missing.length > 0 && (
