@@ -402,7 +402,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
     ].filter(Boolean) as string[];
 
     // ── The latest calculation ──
-    const run = calculationHistory[0] ?? null;
+    const run = calculationHistory.find(item => !item.isScenario) ?? null;
     const latest = useMemo(() => {
         const rows = run?.results?.tableData ?? [];
         if (!run || rows.length === 0) return null;
@@ -417,12 +417,16 @@ export const DashboardSummary: React.FC<Props> = (props) => {
             total += ind;
             if (isGateRow(r)) gate += ind; else if (ind > 0) centresIndented += 1;
             required += Number(r.mlAdjusted ?? r.adjusted) || 0;
-            if (r.mlMaturity && r.mlMaturity > 0) expected += ind * r.mlMaturity; else allRated = false;
+            if (ind > 0) {
+                if (r.mlMaturity && r.mlMaturity > 0) expected += ind * r.mlMaturity;
+                else allRated = false;
+            }
         }
         const target = Number(run.results.effectiveRequirement) || 0;
         return {
             runIso, forIso, lag, total, gate, centres: total - gate, centresIndented, required, target,
             expected: allRated && total > 0 ? expected : null,
+            windDown: run.results.windDownTarget !== undefined,
             stock: {
                 gateStd: Number(run.inputs.standardStockGate) || 0,
                 gateNow: Number(run.inputs.availableStockGate) || 0,
@@ -430,7 +434,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                 centreNow: Number(run.inputs.availableStockCentre) || 0,
             },
             dailyRequirement: Number(run.inputs.totalDailyRequirement) || 0,
-            capacity: Number(run.inputs.plantCapacity) || 100,
+            capacity: Number(run.inputs.plantCapacity ?? 100),
         };
     }, [run, props.deliveryLagDays]);
 
@@ -541,7 +545,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
         // Its days add up to the arrival the model itself expects, as on the
         // indent card, spread over the days the way recent indents came in.
         let model = false;
-        if (latest && latest.forIso > files.lastIndent && latest.forIso >= todayIso) {
+        if (latest && !latest.windDown && latest.forIso > files.lastIndent && latest.forIso >= todayIso) {
             const share = pattern ? pattern.reduce((s, v) => s + v, 0) : 0;
             const expected = latest.expected;
             rows.push({
@@ -686,7 +690,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                     <PanelHead
                         icon={ClipboardCheck}
                         tone="navy"
-                        title="Model Predicted Indent"
+                        title={latest?.windDown ? 'Approved Wind-Down Indent' : 'Model Predicted Indent'}
                         sub={latest && run ? (
                             // The link sits on this line, not beside the title,
                             // so the title keeps the whole width of the card.
@@ -698,13 +702,13 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                             </div>
                         ) : 'Latest calculation'}
                         info={latest ? <>
-                            <p>The indent the app worked out for cane wanted on {day(latest.forIso)}. It is placed on {day(latest.runIso)}, {latest.lag} days before.</p>
+                            <p>{latest.windDown ? 'The plant’s approved wind-down plan' : 'The model recommendation'} for cane wanted on {day(latest.forIso)}.</p>
                             <TipRows>
                                 <TipRow label="Gate" value={qtl(latest.gate)} />
                                 <TipRow label="Centres" value={qtl(latest.centres)} />
                                 <TipRow label="Total" value={`${qtl(latest.total)} qtl`} total />
                             </TipRows>
-                            <p>For each centre: its share of the Required cane ÷ the share of its indent that has been arriving lately.</p>
+                            {!latest.windDown && <p>Each centre’s requirement is divided by its estimated delivery rate.</p>}
                             {latest.expected !== null && (
                                 <p>The app expects {pct((latest.expected / latest.total) * 100)} of this indent to arrive: {qtl(latest.expected)} qtl.</p>
                             )}

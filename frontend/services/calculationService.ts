@@ -23,7 +23,7 @@ import type {
 import { parseDate, addDays, isSameDay, formatDateGB } from './dateUtils';
 import { getBandResult, getOverallBand, getWeekOfSeason, getPhase, type BandPhase } from './bandService';
 import { blendedMaturity } from './mlMaturityService';
-import { nowcastRates } from './nowcastMaturity';
+import { NOWCAST, nowcastRates } from './nowcastMaturity';
 
 
 /**
@@ -498,18 +498,43 @@ const calculateOpenIndentMatrix = (
     return { matrix, headers };
 };
 
-export const calculateRecommendedIndents = (inputs: CalculationInputs): CalculationResults => {
+export const calculateIndentRun = (source: CalculationInputs) => {
+    const currentDate = parseDate(source.currentDate);
+    if (!currentDate) throw new Error('Set a valid calculation date.');
+    currentDate.setUTCHours(0, 0, 0, 0);
+    const deliveryDate = addDays(currentDate, source.deliveryLagDays ?? 3);
+    const inputs: CalculationInputs = {
+        ...source,
+        currentDate,
+        // The daily files record delivery dates for orders and receipt dates for purchases.
+        // With a fixed lead time, orders for the new delivery day were not yet placed.
+        indentData: source.indentData.filter(row => {
+            const date = parseDate(findValue(row, ['Indent Date']));
+            return date !== null && date < deliveryDate;
+        }),
+        purchaseData: source.purchaseData.filter(row => {
+            const date = parseDate(findValue(row, ['Purchase Date']));
+            return date !== null && date < currentDate;
+        }),
+    };
+    return { inputs, results: calculateAtDecisionDate(inputs) };
+};
+
+export const calculateRecommendedIndents = (inputs: CalculationInputs): CalculationResults =>
+    calculateIndentRun(inputs).results;
+
+const calculateAtDecisionDate = (inputs: CalculationInputs): CalculationResults => {
     const { bondingData, indentData, purchaseData, plantCapacity, totalDailyRequirement, currentDate, centerMapping, standardStockCentre, standardStockGate, availableStockCentre, availableStockGate, plantStartDate: plantStartDateStr, constraints, plannedDailyIndent } = inputs;
 
     // Operating parameters. Each falls back to the value that was hardcoded
     // here before, so an input that omits them produces identical results.
     const DELIVERY_LAG  = inputs.deliveryLagDays ?? 3;
-    const LATE_SEASON_WEEK = inputs.lateSeasonWeek ?? 14;
     const TP_WINDOW_DAYS   = inputs.throughputWindowDays ?? 14;
     const DWEIGHT_FALLBACK = inputs.dweightFallbackThreshold ?? 0.1;
     const GATE_PATTERN     = inputs.gateMatchPattern ?? 'GATE';
 
-    const plantStartDate = parseDate(plantStartDateStr) || new Date();
+    const plantStartDate = parseDate(plantStartDateStr);
+    if (!plantStartDate) throw new Error('Set a valid season start date before calculating.');
     
     const nBonding = normalizeBonding(bondingData, centerMapping, GATE_PATTERN);
     const nIndents = normalizeIndents(indentData, centerMapping);
@@ -526,29 +551,34 @@ export const calculateRecommendedIndents = (inputs: CalculationInputs): Calculat
 
     // 1. Mill Constraint Logic (Demand Side)
     // If mill is down on T+3 (when D1 cane arrives), reduce requirement.
-    const millConstraint = constraints.find(c => c.type === 'mill' && isSameDay(parseDate(c.date)!, t_plus_3));
-    
-    let effectiveRequirement = totalDailyRequirement * (plantCapacity / 100);
+    const deliveryConstraints = constraints.filter(c => {
+        const date = parseDate(c.date);
+        return date !== null && isSameDay(date, t_plus_3);
+    });
+    const millConstraint = deliveryConstraints
+        .filter(c => c.type === 'mill' && Number.isFinite(c.impactFactor))
+        .sort((a, b) => b.impactFactor - a.impactFactor)[0];
+    const millImpact = Math.max(0, Math.min(1, millConstraint?.impactFactor ?? 0));
+    const baseRequirement = Math.max(0, totalDailyRequirement * (plantCapacity / 100));
+    const effectiveRequirement = baseRequirement * (1 - millImpact);
+    const windDownPlan = plannedDailyIndent && Number.isFinite(plannedDailyIndent) && plannedDailyIndent > 0
+        ? plannedDailyIndent * (1 - millImpact) : null;
     
     if (millConstraint) {
-        const originalReq = effectiveRequirement;
-        const reduction = effectiveRequirement * millConstraint.impactFactor;
-        effectiveRequirement = effectiveRequirement - reduction;
-        
         riskAnalysis.push({
             date: t_plus_3,
             type: 'mill',
-            originalValue: originalReq,
+            originalValue: baseRequirement,
             constrainedValue: effectiveRequirement,
-            deficit: reduction,
-            message: `Mill constraint on ${formatDateGB(t_plus_3)} (${millConstraint.description}) reduced effective requirement by ${(millConstraint.impactFactor * 100).toFixed(0)}%.`
+            deficit: baseRequirement - effectiveRequirement,
+            message: `Mill constraint on ${formatDateGB(t_plus_3)} (${millConstraint.description}) reduced effective requirement by ${(millImpact * 100).toFixed(0)}%.`
         });
     }
 
     // 2. Field Constraint Logic (Supply Side)
     // If rain is predicted on T+3 (when forecasted cane is arriving), calculate deficit.
     // NOTE: This does NOT auto-adjust the indent calculation as per requirements. It only creates a warning.
-    const fieldConstraint = constraints.find(c => c.type === 'field' && isSameDay(parseDate(c.date)!, t_plus_3));
+    const fieldConstraint = deliveryConstraints.find(c => c.type === 'field');
     
     if (fieldConstraint) {
         const originalForecast = totalForecastT3;
@@ -569,8 +599,7 @@ export const calculateRecommendedIndents = (inputs: CalculationInputs): Calculat
 
     // Overrun = total purchases / total indents - 1   (matches Excel: Summary!I20/Summary!H20 - 1)
     // Excel uses B65 = SUM(Purchase!F:F) / SUM(Indent!E:E) - 1:
-    //   Numerator   = ALL purchases in the data (no date filter)
-    //   Denominator = ALL indents in the data (no date filter) — NOT just closed indents.
+    // Use all purchases and indents available at the decision cutoff, including open indents.
     // Filtering the denominator to "closed" indents (<= T-4) wrongly inflates the overrun.
     const totalIndentQty = nIndents.reduce((sum, i) => sum + i.qty, 0);
     const totalPurchaseQty = nPurchases.reduce((sum, p) => sum + p.qty, 0);
@@ -597,7 +626,8 @@ export const calculateRecommendedIndents = (inputs: CalculationInputs): Calculat
         const adjustedRequirement = requirementByBonding + stockAdjustment;
         const forecastT3 = forecastBreakdown.find(f => f.centreId === center.centreId)?.totalForecast || 0;
         const netRequirement = Math.max(0, adjustedRequirement - forecastT3);
-        const targetArrival = netRequirement / (1 + overrunPercentage);
+        const targetArrival = effectiveRequirement > 0 && overrunPercentage > -1
+            ? netRequirement / (1 + overrunPercentage) : 0;
         const d1Weight = centerWeights.get(center.centreId)?.d1 || 0;
         const finalIndent = d1Weight > 0 ? targetArrival / d1Weight : 0;
         
@@ -634,7 +664,8 @@ export const calculateRecommendedIndents = (inputs: CalculationInputs): Calculat
         const forecast = rawForecasts.find(f => f.centreId === c.centreId)?.totalForecast || 0;
         const net = Math.max(0, reqB + stockAdj - forecast);
         const d1 = rawWeights.get(c.centreId)?.d1 || 0;
-        const excelIndent = d1 > 0 ? net / (1 + overrunPercentage) / d1 : 0;
+        const excelIndent = d1 > 0 && effectiveRequirement > 0 && overrunPercentage > -1
+            ? net / (1 + overrunPercentage) / d1 : 0;
         const displayId = centerMapping[c.centreId] || c.centreId;
         excelByDisplay.set(displayId, (excelByDisplay.get(displayId) || 0) + excelIndent);
     }
@@ -657,8 +688,6 @@ export const calculateRecommendedIndents = (inputs: CalculationInputs): Calculat
     // ML requirement allocation: last-14-day actual throughput share
     const tpLo = addDays(currentDate, -TP_WINDOW_DAYS).getTime();
     const tpHi = addDays(currentDate, -1).getTime();
-    // From LATE_SEASON_WEEK the season is in wind-down: recommendations switch
-    // to "follow mode" (see the late-season block below).
     const tpByCentre = new Map<string, number>();
     let tpTotal = 0;
     for (const p of nPurchases) {
@@ -668,14 +697,13 @@ export const calculateRecommendedIndents = (inputs: CalculationInputs): Calculat
             tpTotal += p.qty;
         }
     }
-    // Latest KNOWN placement: the most recent open-indent day (T+2, else T+1, else T+0) —
-    // those orders were placed at least a day ago, so they are known this morning.
+    // An explicit wind-down plan uses the latest known centre split when available.
     const latestKnownIndent = new Map<string, number>();
     let latestKnownTotal = 0;
-    for (const dd of [2, 1, 0]) {
-        const target = addDays(currentDate, dd);
+    for (let daysBefore = 1; windDownPlan && daysBefore <= 3; daysBefore++) {
+        const target = addDays(t_plus_3, -daysBefore);
         for (const i of nIndents) {
-            if (isSameDay(i.raisedFor, target)) {
+            if (isGateMap.has(i.centreId) && isSameDay(i.raisedFor, target)) {
                 latestKnownIndent.set(i.centreId, (latestKnownIndent.get(i.centreId) || 0) + i.qty);
                 latestKnownTotal += i.qty;
             }
@@ -697,18 +725,27 @@ export const calculateRecommendedIndents = (inputs: CalculationInputs): Calculat
     // to its training medians (about 111% delivered) and on 17 November 2026
     // that under-ordered by 28,000 qtl without any warning.
     const recentFrom = addDays(currentDate, -21).getTime();
-    if (!nIndents.some(i => i.raisedFor.getTime() >= recentFrom && i.raisedFor.getTime() < currentDate.getTime())) {
+    if (effectiveRequirement > 0 && windDownPlan === null && !nIndents.some(i =>
+        isGateMap.has(i.centreId) && i.raisedFor.getTime() >= recentFrom && i.raisedFor < currentDate)) {
         throw new Error('The indent file has no orders for the last three weeks, so there is nothing to learn the arrival rate from. Check that the latest indent file is uploaded and that its dates read correctly.');
     }
     const useNowcast = inputs.maturityMethod === 'nowcast';
-    const nowcast = useNowcast
-        ? nowcastRates(nIndents, nPurchases, currentDate, id => isGateMap.get(id) || false, plantStartDate)
+    const nowcast = useNowcast && effectiveRequirement > 0
+        ? nowcastRates(
+            nIndents.filter(i => isGateMap.has(i.centreId)),
+            nPurchases.filter(p => isGateMap.has(p.centreId)),
+            currentDate, id => isGateMap.get(id) === true, plantStartDate,
+        )
         : null;
-    if (nowcast && nowcast.gate === null && nowcast.centre === null) {
-        throw new Error('None of the last two weeks of orders has any arrivals in the purchase file yet, so the arrival rate cannot be measured. Check that the latest purchase file is uploaded.');
-    }
-    if (!useNowcast && mlLagPlantRecent === null) {
-        throw new Error('No finished orders were found in the files for the week the arrival rate is learned from. Check that the indent and purchase files cover the last two weeks and that their dates read correctly.');
+    const legacyCoverage = { gate: { total: 0, matched: 0 }, centre: { total: 0, matched: 0 } };
+    if (!useNowcast && effectiveRequirement > 0) {
+        for (const order of closedIndentAnalysis) {
+            const isGate = isGateMap.get(order.centreId);
+            if (isGate === undefined) continue;
+            const group = legacyCoverage[isGate ? 'gate' : 'centre'];
+            group.total += order.indentQty;
+            if (order.totalPurchases > 0) group.matched += order.indentQty;
+        }
     }
 
     const tableData: IndentResultRow[] = indentCalculationBreakdown.map(row => {
@@ -726,37 +763,40 @@ export const calculateRecommendedIndents = (inputs: CalculationInputs): Calculat
             lagCentreLong: mlLagCentreLong.get(row.centreId) ?? null,
             lagPlantRecent: mlLagPlantRecent,
         });
-        const groupRate = nowcast ? ((isGateMap.get(row.centreId) || false) ? nowcast.gate : nowcast.centre) : null;
-        const mlMaturity = nowcast
+        const groupKey = isGateMap.get(row.centreId) ? 'gate' : 'centre';
+        const groupRate = nowcast?.[groupKey] ?? null;
+        const estimatedMaturity = nowcast
             ? (nowcast.byCentre.get(row.centreId) ?? groupRate ?? model.maturity)
             : model.maturity;
-        const mlPrediction = model.mlPrediction;
         // ML recommendation: GROSS steady-state policy (matches how the mill orders).
         // Order = centre's requirement / predicted delivery-rate, every day. If farmers
         // deliver 85% of orders, order 1/0.85 = 118% of the need — "indent more than we
         // crush". No pipeline subtraction: the daily gross order IS the policy.
         // Backtest (4 seasons, LOSO): peak-season daily error 8-16% (Excel 16-108%),
         // centre-wise error 17% overall vs Excel 56.5%, GATE within ±10%.
-        const mlRequirement = effectiveRequirement * (mlShare.get(row.centreId) ?? 0) + row.stockAdjustment;
-        let mlIndent = mlRequirement > 0 ? mlRequirement / mlMaturity : 0;
+        const throughputShare = mlShare.get(row.centreId) ?? 0;
+        const mlRequirement = effectiveRequirement > 0
+            ? effectiveRequirement * throughputShare + row.stockAdjustment : 0;
+        const plannedShare = latestKnownTotal > 0
+            ? (latestKnownIndent.get(row.centreId) ?? 0) / latestKnownTotal : throughputShare;
+        const mlIndent = effectiveRequirement === 0 ? 0
+            : windDownPlan !== null ? windDownPlan * plannedShare
+            : Math.max(0, mlRequirement) / estimatedMaturity;
 
-        // Late-season WIND-DOWN mode (week >= 14): the mill's ordering is driven by its
-        // closure plan, which no supply-data model can infer. The best known signal is the
-        // mill's own latest placement — the indent placed yesterday for delivery T+2.
-        //  - level  = operator plan (plannedDailyIndent) if entered, else the latest known
-        //             day's total placement
-        //  - split  = the latest known day's per-centre split (fallback: throughput share)
-        // Backtest (3 seasons): late-season volume-weighted error roughly HALVES for both
-        // the centre group and GATE vs the 2x-arrivals cap (e.g. 24-25: 56%→27%, 61%→31%).
-        let mlCapped = false;
-        if (weekOfSeason >= LATE_SEASON_WEEK) {
-            const latestQty = latestKnownIndent.get(row.centreId) || 0;
-            if (plannedDailyIndent && plannedDailyIndent > 0) {
-                const share = latestKnownTotal > 0 ? latestQty / latestKnownTotal : (mlShare.get(row.centreId) ?? 0);
-                mlIndent = plannedDailyIndent * share;
-            } else {
-                mlIndent = latestQty; // follow the mill's own latest placement
-                mlCapped = mlIndent < mlRequirement / mlMaturity; // flag: wind-down held it below model level
+        const legacy = legacyCoverage[groupKey];
+        const coverage = nowcast?.matchCoverage[groupKey] ?? (legacy.total > 0 ? legacy.matched / legacy.total : 0);
+        const supported = coverage >= NOWCAST.minMatchCoverage;
+        const rateAtFloor = !!nowcast && estimatedMaturity <= NOWCAST.min;
+        // An approved manual plan can proceed with its fixed volume. The
+        // automatic policy may only use an estimate supported by the files.
+        if (mlIndent > 0 && windDownPlan === null) {
+            const group = groupKey === 'gate' ? 'mill gate' : 'purchase centres';
+            if (!supported) {
+                const percent = Math.floor(coverage * 100);
+                throw new Error(`Receipts match only ${percent}% of the recent order volume used for the ${group}. At least ${NOWCAST.minMatchCoverage * 100}% is needed. Check the indent dates, centre codes and purchase file before calculating.`);
+            }
+            if (rateAtFloor) {
+                throw new Error(`The estimated delivery rate for ${row.centreName} reached the ${NOWCAST.min * 100}% lower limit. Check the files and confirm the delivery disruption with the plant team before calculating.`);
             }
         }
 
@@ -774,10 +814,9 @@ export const calculateRecommendedIndents = (inputs: CalculationInputs): Calculat
             forecastT3: row.forecastT3,
             dWeightIndent,                  // Excel-exact value (shown alongside)
             indentToRaise: mlIndent,        // ML-corrected recommendation
-            mlMaturity,
-            mlPrediction,
+            mlMaturity: supported && !rateAtFloor ? estimatedMaturity : undefined,
+            mlPrediction: supported && !rateAtFloor ? model.mlPrediction : undefined,
             mlAdjusted: mlRequirement,      // throughput-allocated requirement used by the ML path
-            mlCapped,                       // true if the late-season cap limited this indent
             bandLow: band?.lo,
             bandMid: band?.mid,
             bandHigh: band?.hi,
@@ -795,6 +834,7 @@ export const calculateRecommendedIndents = (inputs: CalculationInputs): Calculat
 
     return {
         maturityMethod: useNowcast ? 'nowcast' : 'model',
+        windDownTarget: effectiveRequirement > 0 ? windDownPlan ?? undefined : undefined,
         dWeights: globalWeights,
         overrunPercentage,
         effectiveRequirement,

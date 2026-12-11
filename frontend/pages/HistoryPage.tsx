@@ -2,9 +2,12 @@
 import React, { useState, useMemo } from 'react';
 import type { Page } from '../App';
 import type { CalculationRun } from '../types';
-import { History, Search, Newspaper, Trash2, AlertTriangle } from 'lucide-react';
+import { History, Search, Newspaper, Trash2, AlertTriangle, Download } from 'lucide-react';
 import { Header } from '../components/common/Header';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { downloadDecisionSnapshot } from '../services/calculationsService';
+import { can } from '../services/permissions';
 import { formatDateTimeGB } from '../services/dateUtils';
 
 interface HistoryPageProps {
@@ -17,8 +20,22 @@ interface HistoryPageProps {
 
 export const HistoryPage: React.FC<HistoryPageProps> = ({ history, onNavigate, onView, onDelete, onLogout }) => {
     const [searchTerm, setSearchTerm] = useState('');
-    const { currentUser } = useAuth();
+    const { currentUser, token } = useAuth();
+    const { showToast } = useToast();
     const isReadOnly = currentUser?.role === 'viewer';
+    const [downloading, setDownloading] = useState<string | null>(null);
+
+    const downloadInputs = async (id: string) => {
+        if (!token) return;
+        setDownloading(id);
+        try {
+            await downloadDecisionSnapshot(token, id);
+        } catch {
+            showToast('Could not download the decision inputs.', 'error');
+        } finally {
+            setDownloading(null);
+        }
+    };
 
     const filteredHistory = useMemo(() => {
         return history.filter(run =>
@@ -61,6 +78,17 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ history, onNavigate, o
                                         >
                                             <Newspaper size={16}/> View Report
                                         </button>
+                                        {can.calculate(currentUser?.role) && run.hasDecisionSnapshot && (
+                                            <button
+                                                type="button"
+                                                onClick={() => downloadInputs(run.id)}
+                                                disabled={downloading !== null}
+                                                className="flex items-center gap-1.5 px-3 py-1.5 bg-white text-[#003580] font-semibold text-sm rounded-lg border border-slate-300 hover:bg-slate-100 disabled:opacity-50"
+                                            >
+                                                <Download size={16} aria-hidden="true" />
+                                                {downloading === run.id ? 'Downloading…' : 'Decision Inputs'}
+                                            </button>
+                                        )}
                                         {!isReadOnly && (
                                             <button
                                                 onClick={() => {

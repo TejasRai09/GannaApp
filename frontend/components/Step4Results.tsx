@@ -191,6 +191,8 @@ export const Step4Results: React.FC<Step4ResultsProps> = ({ activeCalculation, o
                                 results={calculationResults}
                                 calculationName={activeCalculation.name}
                                 currentDate={parseDate(activeCalculation.inputs.currentDate) ?? undefined}
+                                deliveryLagDays={activeCalculation.inputs.deliveryLagDays}
+                                isScenario={activeCalculation.isScenario}
                             />
                         </div>
                     )}

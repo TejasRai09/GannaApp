@@ -1,12 +1,38 @@
 import { apiFetch } from './apiClient';
 import type { CalculationInputs, CalculationResults, CalculationRun } from '../types';
 
-export async function saveCalculation(token: string, name: string, inputs: CalculationInputs, results: CalculationResults) {
+export async function saveCalculation(
+  token: string,
+  name: string,
+  inputs: CalculationRun['inputs'],
+  results: CalculationResults,
+  decisionInputs: CalculationInputs,
+) {
+  const snapshot = new Blob([JSON.stringify({ policy: 'decision-cutoff-v1', inputs: decisionInputs })]);
+  const compressed = snapshot.stream().pipeThrough(new CompressionStream('gzip'));
+  const bytes = new Uint8Array(await new Response(compressed).arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  }
   return apiFetch<{ ok: boolean; run?: any }>(`/api/calculations`, {
     method: 'POST',
     token,
-    body: JSON.stringify({ name, inputs, results })
+    body: JSON.stringify({ name, inputs, results, decisionSnapshot: btoa(binary) })
   });
+}
+
+export async function downloadDecisionSnapshot(token: string, runId: string) {
+  const response = await fetch(`/api/calculations/${encodeURIComponent(runId)}/decision-snapshot`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error('Could not download the decision inputs.');
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `ganna-decision-${runId}.json.gz`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 export async function fetchCalculations(token: string) {

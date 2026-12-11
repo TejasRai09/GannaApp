@@ -49,6 +49,7 @@ interface Step3ReviewProps {
     currentDate: string;
     plantCapacity: number;
     totalDailyRequirement: number;
+    plannedDailyIndent: number;
     constraints: Constraint[];
 }
 
@@ -102,6 +103,9 @@ export const Step3Review: React.FC<Step3ReviewProps> = (props) => {
                         <ReviewItem label="Current Date" value={props.currentDate} />
                         <ReviewItem label="Plant Capacity" value={props.plantCapacity} unit="%" />
                         <ReviewItem label="Total Daily Requirement" value={props.totalDailyRequirement.toLocaleString()} unit="Qtls" />
+                        {props.plannedDailyIndent > 0 && (
+                            <ReviewItem label="Wind-Down Indent" value={props.plannedDailyIndent.toLocaleString('en-IN')} unit="Qtls" />
+                        )}
                     </div>
                 </div>
             </div>

@@ -39,6 +39,8 @@ export const NOWCAST = {
      * group's rate; a large one is mostly its own.
      */
     priorQtl: 3000,
+    /** Require receipts linked to at least half the recency- and arrival-weighted order volume. */
+    minMatchCoverage: 0.5,
     /**
      * Season start. In the first days the mill is still starting up and takes
      * little cane, so early orders look mostly undelivered (34% on 2 Nov 2026)
@@ -62,6 +64,7 @@ export interface NowcastResult {
     byCentre: Map<string, number>;
     gate: number | null;
     centre: number | null;
+    matchCoverage: { gate: number; centre: number };
 }
 
 export const nowcastRates = (
@@ -99,7 +102,7 @@ export const nowcastRates = (
         for (const [key, lags] of arrived) {
             const [c, d] = key.split('|');
             const age = R - Number(d);
-            if (age < cfg.lagWindowFrom || age > cfg.lagWindowTo || isGate(c) !== gate) continue;
+            if (!decided.has(key) || age < cfg.lagWindowFrom || age > cfg.lagWindowTo || isGate(c) !== gate) continue;
             for (let k = 0; k < 8; k++) tot[k] += lags[k];
         }
         const T = tot.reduce((s, v) => s + v, 0);
@@ -111,12 +114,13 @@ export const nowcastRates = (
 
     const centres = new Set<string>();
     for (const key of decided.keys()) centres.add(key.split('|')[0]);
-    const num = new Map<string, number>(), den = new Map<string, number>();
+    const contributions = new Map<string, { observed: number; exposure: number; matched: number }>();
     let gNum = 0, gDen = 0, cNum = 0, cDen = 0;
+    let gMatched = 0, cMatched = 0;
     for (const c of centres) {
         const gate = isGate(c);
         const cum = gate ? cumulative.gate : cumulative.centre;
-        let n = 0, dsum = 0;
+        let n = 0, dsum = 0, matched = 0;
         for (let k = 1; k <= cfg.horizonDays; k++) {
             const d = R - k;
             const x = decided.get(`${c}|${d}`) || 0;
@@ -128,30 +132,47 @@ export const nowcastRates = (
             const lags = arrived.get(`${c}|${d}`);
             const seen = lags ? lags.slice(0, L + 1).reduce((s, v) => s + v, 0) : 0;
             n += w * seen;
-            dsum += w * x * share;
+            const exposure = w * x * share;
+            dsum += exposure;
+            if (seen > 0) matched += exposure;
         }
-        num.set(c, n); den.set(c, dsum);
-        if (gate) { gNum += n; gDen += dsum; } else { cNum += n; cDen += dsum; }
+        contributions.set(c, { observed: n, exposure: dsum, matched });
+        if (gate) {
+            gNum += n;
+            gDen += dsum;
+            gMatched += matched;
+        } else {
+            cNum += n;
+            cDen += dsum;
+            cMatched += matched;
+        }
     }
     const clip = (v: number) => Math.min(Math.max(v, cfg.min), cfg.max);
-    const gate = gDen + priorW > 0 ? clip((gNum + priorW * pr) / (gDen + priorW)) : null;
-    const centre = cDen + priorW > 0 ? clip((cNum + priorW * pr) / (cDen + priorW)) : null;
+    const matchCoverage = { gate: gDen > 0 ? gMatched / gDen : 0, centre: cDen > 0 ? cMatched / cDen : 0 };
+    const gate = matchCoverage.gate >= cfg.minMatchCoverage
+        ? clip((gNum + priorW * pr) / (gDen + priorW)) : null;
+    const centre = matchCoverage.centre >= cfg.minMatchCoverage
+        ? clip((cNum + priorW * pr) / (cDen + priorW)) : null;
     const byCentre = new Map<string, number>();
     for (const c of centres) {
-        const group = isGate(c) ? gate : centre;
+        const gateCentre = isGate(c);
+        const group = gateCentre ? gate : centre;
         if (group === null) continue;
-        const dn = den.get(c) || 0;
+        const data = contributions.get(c);
+        const dn = data?.exposure ?? 0;
+        if (!data || dn === 0 || data.matched / dn < cfg.minMatchCoverage) {
+            byCentre.set(c, group);
+            continue;
+        }
         // Each centre carries its share of the season-start prior, in proportion
         // to its weight in the group. Applied to the group alone, the prior never
         // reached the gate, which is one large centre whose own start-up orders
         // (30-50% delivered) outweighed it.
-        const gDenAll = isGate(c) ? gDen : cDen;
+        const gDenAll = gateCentre ? gDen : cDen;
         const wPrior = priorW * (gDenAll > 0 ? dn / gDenAll : 0);
         const w = dn + cfg.priorQtl + wPrior;
         // A centre with no orders in the window has nothing of its own to say: its group's rate.
-        byCentre.set(c, w > 0
-            ? clip(((num.get(c) || 0) + cfg.priorQtl * group + wPrior * pr) / w)
-            : group);
+        byCentre.set(c, clip((data.observed + cfg.priorQtl * group + wPrior * pr) / w));
     }
-    return { byCentre, gate, centre };
+    return { byCentre, gate, centre, matchCoverage };
 };

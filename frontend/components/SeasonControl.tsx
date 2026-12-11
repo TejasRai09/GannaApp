@@ -349,10 +349,6 @@ export const SeasonControl: React.FC<Props> = ({ token, orgId, orgName }) => {
                             warn="Changing this moves every date the app works with. Verify against a known day before trusting the output."
                             value={val('deliveryLagDays')} onChange={set('deliveryLagDays')} />
                         <ParamField
-                            label="Wind-down from week" suffix="of season"
-                            hint="From this week, recommendations follow the mill's own latest placement instead of the model, because closure planning is not in the cane data."
-                            value={val('lateSeasonWeek')} onChange={set('lateSeasonWeek')} />
-                        <ParamField
                             label="Throughput window" suffix="days"
                             hint="How far back to look at actual arrivals when splitting the requirement between centres."
                             value={val('throughputWindowDays')} onChange={set('throughputWindowDays')} />

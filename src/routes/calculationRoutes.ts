@@ -6,16 +6,20 @@ const router = Router();
 
 /**
  * POST /api/calculations
- * Body: { name: string, inputs: any, results: any }
+ * Body: { name, inputs, results, decisionSnapshot?: base64 gzip }
  */
 // Running and saving a calculation is an auditor action; a viewer reads only.
 router.post('/', requireAuth, requireRole('auditor'), async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
-    const { name, inputs, results } = req.body;
+    const { name, inputs, results, decisionSnapshot } = req.body;
 
     if (!name || !inputs || !results) {
       return res.status(400).json({ ok: false, error: 'Missing name, inputs or results' });
+    }
+    const snapshot = typeof decisionSnapshot === 'string' ? Buffer.from(decisionSnapshot, 'base64') : null;
+    if (decisionSnapshot !== undefined && (!snapshot || snapshot.length < 18 || snapshot[0] !== 0x1f || snapshot[1] !== 0x8b)) {
+      return res.status(400).json({ ok: false, error: 'Decision inputs must be a gzip archive' });
     }
 
     // Computed here, once, because the history list cannot afford to carry
@@ -26,16 +30,17 @@ router.post('/', requireAuth, requireRole('auditor'), async (req: AuthRequest, r
 
     const [result]: any = await pool.query(
       `INSERT INTO calculation_runs
-         (org_id, user_id, name, inputs_json, results_json, total_indent, centre_count)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+         (org_id, user_id, name, inputs_json, results_json, total_indent, centre_count, decision_snapshot)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [user.orgId, user.id, name, JSON.stringify(inputs), JSON.stringify(results),
-       totalIndent, table.length]
+       totalIndent, table.length, snapshot]
     );
 
     const insertedId = result.insertId;
 
     const [rows]: any = await pool.query(
-      `SELECT id, org_id, user_id, name, inputs_json, total_indent, centre_count, created_at
+      `SELECT id, org_id, user_id, name, inputs_json, total_indent, centre_count, created_at,
+              decision_snapshot IS NOT NULL AS has_decision_snapshot
        FROM calculation_runs WHERE id = ? LIMIT 1`,
       [insertedId]
     );
@@ -95,7 +100,7 @@ router.get('/my-org', requireAuth, async (req: AuthRequest, res) => {
     const [rows]: any = await pool.query(
       `SELECT id, org_id, user_id, name,
               JSON_REMOVE(inputs_json, ${BULK_INPUTS.map(() => '?').join(', ')}) AS inputs_json,
-              total_indent, centre_count, created_at
+              total_indent, centre_count, created_at, decision_snapshot IS NOT NULL AS has_decision_snapshot
        FROM calculation_runs
        WHERE org_id = ?
        ORDER BY created_at DESC`,
@@ -138,6 +143,24 @@ const HEAVY_FIELDS = [
   '$.closedIndentAnalysis',
 ];
 
+router.get('/:id/decision-snapshot', requireAuth, requireRole('auditor'), async (req: AuthRequest, res) => {
+  try {
+    const [rows]: any = await pool.query(
+      'SELECT id, decision_snapshot FROM calculation_runs WHERE id = ? AND org_id = ? LIMIT 1',
+      [req.params.id, req.user!.orgId]
+    );
+    const row = rows[0];
+    if (!row?.decision_snapshot) {
+      return res.status(404).json({ ok: false, error: 'No decision inputs were saved for this calculation' });
+    }
+    res.set('Cache-Control', 'private, no-store');
+    res.attachment(`ganna-decision-${row.id}.json.gz`).send(row.decision_snapshot);
+  } catch (err) {
+    console.error('Error loading decision inputs:', err);
+    res.status(500).json({ ok: false, error: 'Failed to load decision inputs' });
+  }
+});
+
 router.get('/:id', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
@@ -156,7 +179,8 @@ router.get('/:id', requireAuth, async (req: AuthRequest, res) => {
       : [...BULK_INPUTS, id, user.orgId];
 
     const [rows]: any = await pool.query(
-      `SELECT id, org_id, user_id, name, ${inputsExpr}, ${resultsExpr}, total_indent, centre_count, created_at
+      `SELECT id, org_id, user_id, name, ${inputsExpr}, ${resultsExpr}, total_indent, centre_count, created_at,
+              decision_snapshot IS NOT NULL AS has_decision_snapshot
        FROM calculation_runs
        WHERE id = ? AND org_id = ? LIMIT 1`,
       params

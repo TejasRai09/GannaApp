@@ -136,7 +136,7 @@ export const SimulationModal: React.FC<SimulationModalProps> = ({ isOpen, onClos
             setStep('compare');
         } catch (e) {
             console.error("Simulation failed", e);
-            alert("Failed to run simulation. Please check data.");
+            alert(e instanceof Error ? e.message : 'Failed to run simulation. Please check the files.');
         }
     };
 

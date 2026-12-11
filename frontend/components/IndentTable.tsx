@@ -10,8 +10,10 @@ import { savePredictions } from '../services/feedbackService';
 interface IndentTableProps {
     results: CalculationResults;
     calculationName: string;
-    /** The run date. Delivery is T+3, which is what the feedback ledger is keyed by. */
+    /** The run date and the lead time used to derive the feedback ledger's delivery date. */
     currentDate?: Date;
+    deliveryLagDays?: number;
+    isScenario?: boolean;
 }
 
 const PHASE_STYLES: Record<string, { bg: string; text: string; label: string }> = {
@@ -26,7 +28,7 @@ const STATUS_BADGE: Record<string, { dot: string; label: string }> = {
     below:  { dot: 'bg-red-500',   label: 'Below band range' },
 };
 
-export const IndentTable: React.FC<IndentTableProps> = ({ results, calculationName, currentDate }) => {
+export const IndentTable: React.FC<IndentTableProps> = ({ results, calculationName, currentDate, deliveryLagDays = 3, isScenario }) => {
     const { tableData, overallBandLo, overallBandMid, overallBandHigh } = results;
     const { token, currentUser } = useAuth();
 
@@ -39,8 +41,9 @@ export const IndentTable: React.FC<IndentTableProps> = ({ results, calculationNa
     // shown. Nothing is typed in here: what the plant team actually indented
     // and what actually arrived both come from the next day's uploaded files,
     // which is what makes the comparison free.
-    const deliveryDate = currentDate ? addDays(currentDate, 3) : null;
-    const recordingOn  = Boolean(token && deliveryDate && can.calculate(currentUser?.role));
+    const isWindDown = results.windDownTarget !== undefined;
+    const deliveryDate = currentDate ? addDays(currentDate, deliveryLagDays) : null;
+    const recordingOn = Boolean(token && deliveryDate && can.calculate(currentUser?.role) && !isWindDown && !isScenario);
     const [recordError, setRecordError] = useState<string | null>(null);
     // Guards against re-saving on every re-render of the same run.
     const savedForDate = useRef<string | null>(null);
@@ -79,7 +82,10 @@ export const IndentTable: React.FC<IndentTableProps> = ({ results, calculationNa
     const mlWeightedMaturity = (() => {
         let p = 0, q = 0;
         for (const r of tableData) {
-            if (r.mlMaturity !== undefined && r.indentToRaise > 0) { p += r.mlMaturity * r.indentToRaise; q += r.indentToRaise; }
+            if (r.indentToRaise <= 0) continue;
+            if (r.mlMaturity === undefined) return undefined;
+            p += r.mlMaturity * r.indentToRaise;
+            q += r.indentToRaise;
         }
         return q > 0 ? p / q : undefined;
     })();
@@ -100,7 +106,7 @@ export const IndentTable: React.FC<IndentTableProps> = ({ results, calculationNa
             'Excel Model Indent':     row.dWeightIndent.toFixed(2),
             'Model Allocated Requirement': row.mlAdjusted !== undefined ? row.mlAdjusted.toFixed(2) : '',
             'Model Predicted Maturity':  row.mlMaturity !== undefined ? row.mlMaturity.toFixed(4) : '',
-            'Model Wind-Down Mode':      row.mlCapped ? 'YES' : '',
+            'Model Wind-Down Mode':      isWindDown || row.mlCapped ? 'YES' : '',
             'Model Recommended Indent':  row.indentToRaise.toFixed(2),
             'Band Low':               row.bandLow ?? '',
             'Band High':              row.bandHigh ?? '',
@@ -125,16 +131,22 @@ export const IndentTable: React.FC<IndentTableProps> = ({ results, calculationNa
             </div>
 
             {/* ML layer banner */}
-            {hasMl && (
+            {(hasMl || isWindDown) && (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3 px-4 py-2.5 rounded-lg border text-sm bg-indigo-50 border-indigo-200">
                     <span className="font-semibold text-indigo-800 flex items-center gap-1.5">
-                        <Sparkles size={15} /> Smart recommendation
+                        <Sparkles size={15} /> {isWindDown ? 'Approved wind-down plan' : 'Smart recommendation'}
                     </span>
-                    <span className="text-slate-500 text-xs">
-                        Each centre's order = its share of today's requirement ÷ its predicted delivery rate
-                        (learned from 4 seasons: season phase, farm &amp; festival calendar, recent trend).
-                        Hover any value to see why. The classical Excel figure stays alongside for comparison.
-                    </span>
+                    {isWindDown ? (
+                        <span className="text-amber-700 font-medium text-xs">
+                            Approved wind-down indent: {results.windDownTarget?.toLocaleString('en-IN')} qtl
+                            {mlWeightedMaturity === undefined && ' · Arrival forecast unavailable for this plan'}
+                        </span>
+                    ) : (
+                        <span className="text-slate-500 text-xs">
+                            Each centre's order uses its share of the requirement and its estimated delivery rate.
+                            The Excel calculation is shown alongside.
+                        </span>
+                    )}
                     {mlWeightedMaturity !== undefined && (
                         <span className="text-indigo-700 font-medium text-xs whitespace-nowrap">
                             Expected delivery rate today: {(mlWeightedMaturity * 100).toFixed(1)}%
@@ -183,8 +195,8 @@ export const IndentTable: React.FC<IndentTableProps> = ({ results, calculationNa
                             <th scope="col" className="px-6 py-3 text-right bg-slate-100" title="The classical spreadsheet formula reproduced exactly: computed per centre WITHOUT the centre mapping (as Excel does), then summed for merged rows like GATE">Excel Model</th>
                             <th scope="col"
                                 className="px-6 py-3 text-right bg-[#eef2ff] text-[#312e81] font-bold z-20 sticky right-0 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.1)]"
-                                title="Recommended order: centre requirement (by real 14-day throughput share) ÷ predicted delivery rate. Hover a value for its breakdown.">
-                                Model Recommended
+                                title={isWindDown ? 'This centre’s share of the approved wind-down plan.' : 'Centre requirement divided by the estimated delivery rate.'}>
+                                {isWindDown ? 'Approved Wind-Down' : 'Model Recommended'}
                             </th>
                         </tr>
                     </thead>

@@ -19,7 +19,7 @@ import { BrandingPage } from './pages/BrandingPage';
 import { PricingPage } from './pages/PricingPage';
 // FIX: Update import for CalculationInputs
 import { syncOutcomes } from './services/feedbackService';
-import { calculateRecommendedIndents } from './services/calculationService';
+import { calculateIndentRun } from './services/calculationService';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { fetchOrgData, saveOrgData } from './services/orgDataService';
@@ -55,10 +55,7 @@ const AppContent: React.FC = () => {
     const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
     
     // Calculation parameters
-    // Loaded from the server, not defaulted here. An empty season start parses
-    // to the epoch, which puts every calculation into late-season wind-down mode
-    // and returns zero for every centre, so the app refuses to calculate until
-    // this holds a real date rather than guessing one.
+    // The start date anchors the arrival model's seasonal features.
     const [plantStartDate, setPlantStartDate] = useState<string>('');
     const [settingsLoaded, setSettingsLoaded] = useState<boolean>(false);
     // Operating parameters, configured per organisation. Null until loaded; the
@@ -68,8 +65,9 @@ const AppContent: React.FC = () => {
     const [seasonalCrushingCapacity, setSeasonalCrushingCapacity] = useState<number>(18000000);
     const [plantCapacity, setPlantCapacity] = useState<number>(80);
     const [totalDailyRequirement, setTotalDailyRequirement] = useState<number>(100000);
-    const [plannedDailyIndent, setPlannedDailyIndent] = useState<number>(0); // 0 = off; late-season operator plan
+    const [plannedDailyIndent, setPlannedDailyIndent] = useState<number>(0);
     const [currentDate, setCurrentDate] = useState<string>(new Date().toISOString().split('T')[0]);
+    useEffect(() => setPlannedDailyIndent(0), [currentDate, currentUser?.organizationId]);
     const [standardStockCentre, setStandardStockCentre] = useState<number>(6000);
     const [standardStockGate, setStandardStockGate] = useState<number>(9000);
     const [availableStockCentre, setAvailableStockCentre] = useState<number>(6000);
@@ -144,6 +142,7 @@ const AppContent: React.FC = () => {
         const ensureArray = (v: any) => (Array.isArray(v) ? v : []);
 
         const inputsRaw = r.inputs_json ?? r.inputs;
+        const savedInputs = safeParse(inputsRaw);
         const resultsRaw = r.results_json ?? r.results;
         const parsedResults = safeParse(resultsRaw) || {};
         const normalizedResults: any = {
@@ -161,7 +160,8 @@ const AppContent: React.FC = () => {
             id: String(r.id),
             name: r.name,
             timestamp: new Date(r.created_at || Date.now()).getTime(),
-            inputs: safeParse(inputsRaw),
+            inputs: savedInputs,
+            isScenario: savedInputs.isScenario === true,
             results: normalizedResults,
             // Computed and stored at save time. The history list cannot carry
             // results_json (megabytes per run), so without this every row
@@ -170,6 +170,7 @@ const AppContent: React.FC = () => {
                 ? Number(r.total_indent)
                 : undefined,
             centreCount: r.centre_count ?? undefined,
+            hasDecisionSnapshot: Number(r.has_decision_snapshot) === 1,
         } as CalculationRun;
     }, []);
 
@@ -348,7 +349,7 @@ const AppContent: React.FC = () => {
     // opens a history item. The data was always saved; it was never read back.
     //
     // So fall back to the newest run when nothing is explicitly selected.
-    const displayedRunId = activeCalculationId ?? calculationHistory[0]?.id ?? null;
+    const displayedRunId = activeCalculationId ?? calculationHistory.find(run => !run.isScenario)?.id ?? null;
 
     // The dashboard only needs the summary. Ask for the full run only when a
     // calculation has been opened deliberately, because the detailed analysis
@@ -463,17 +464,8 @@ const AppContent: React.FC = () => {
             setError("Please set the current date.");
             return;
         }
-        // Refuse rather than calculate on a missing season start. Without this
-        // the date parses to the epoch, week-of-season computes to thousands,
-        // every centre falls into late-season wind-down mode, and the run
-        // returns zero everywhere while still looking like it succeeded. A
-        // visible error beats a silent page of zeros.
         if (!isUsableSeasonStart(plantStartDate)) {
-            setError(
-                "Set the season start date before calculating. " +
-                "Without it the app cannot tell which week of the season this is, " +
-                "and every centre would come back as zero. Settings → Season Start Date."
-            );
+            setError("Set the season start date before calculating. The arrival model uses it to identify the current stage of the season. Settings → Season Start Date.");
             return;
         }
         if (!can.calculate(currentUser.role)) {
@@ -487,14 +479,17 @@ const AppContent: React.FC = () => {
         {
             const runDay = new Date(currentDate + 'T00:00:00.000Z');
             const needUpTo = addDays(runDay, -1);
-            const latest = (rows: any[], key: string): Date | null => {
+            const latest = (rows: any[], key: string, before?: Date): Date | null => {
                 let m: Date | null = null;
-                for (const r of rows) { const d = parseDate(r?.[key]); if (d && (!m || d.getTime() > m.getTime())) m = d; }
+                for (const r of rows) {
+                    const d = parseDate(r?.[key]);
+                    if (d && (!before || d < before) && (!m || d > m)) m = d;
+                }
                 return m;
             };
             const fmt = (d: Date | null) => d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : 'no date';
-            const lastPurchase = latest(purchaseData.data, 'Purchase Date');
-            const lastIndent = latest(indentData.data, 'Indent Date');
+            const lastPurchase = latest(purchaseData.data, 'Purchase Date', runDay);
+            const lastIndent = latest(indentData.data, 'Indent Date', addDays(runDay, orgSettings?.deliveryLagDays ?? 3));
             if (!lastPurchase || lastPurchase.getTime() < needUpTo.getTime()) {
                 setError(`The purchase file only reaches ${fmt(lastPurchase)}. A run for ${fmt(runDay)} needs arrivals up to ${fmt(needUpTo)}. Upload the latest purchase file first.`);
                 return;
@@ -529,7 +524,6 @@ const AppContent: React.FC = () => {
                 // Operating parameters. Omitted when settings have not loaded,
                 // in which case the calculation uses the same defaults it always had.
                 deliveryLagDays: orgSettings?.deliveryLagDays,
-                lateSeasonWeek: orgSettings?.lateSeasonWeek,
                 throughputWindowDays: orgSettings?.throughputWindowDays,
                 dweightFallbackThreshold: orgSettings?.dweightFallbackThreshold,
                 gateMatchPattern: orgSettings?.gateMatchPattern,
@@ -538,26 +532,14 @@ const AppContent: React.FC = () => {
                 maturityMethod: isPadIndent(indentData.data) ? 'nowcast' : 'model',
                 ...overrideInputs // Apply overrides from simulation if any
             };
-            const results = calculateRecommendedIndents(inputs);
+            const { inputs: decisionInputs, results } = calculateIndentRun(inputs);
+            const { bondingData: _bonding, indentData: _indents, purchaseData: _purchases, ...runParameters } = decisionInputs;
 
             const newRun: CalculationRun = {
                 id: generateId('run'),
                 name: name || `Calculation for ${currentDate}`,
                 timestamp: Date.now(),
-                inputs: {
-                    plantCapacity: inputs.plantCapacity, 
-                    totalDailyRequirement: inputs.totalDailyRequirement,
-                    currentDate: inputs.currentDate, 
-                    centerMapping: inputs.centerMapping,
-                    standardStockCentre: inputs.standardStockCentre, 
-                    standardStockGate: inputs.standardStockGate, 
-                    availableStockCentre: inputs.availableStockCentre, 
-                    availableStockGate: inputs.availableStockGate,
-                    plantStartDate: inputs.plantStartDate, 
-                    seasonTotalDays: inputs.seasonTotalDays, 
-                    seasonalCrushingCapacity: inputs.seasonalCrushingCapacity,
-                    constraints: inputs.constraints
-                },
+                inputs: { ...runParameters, ...(isScenario ? { isScenario: true } : {}) },
                 results,
                 isScenario
             };
@@ -589,24 +571,20 @@ const AppContent: React.FC = () => {
 
             if (token) {
                 try {
-                    // newRun.inputs, NOT inputs. The full object carries the whole
-                    // source dataset — every bonding, indent and purchase row —
-                    // and saving that put a complete copy of the season inside
-                    // every run. Twenty runs made the history list a 100 MB,
-                    // 22-second download on every single login. The source data
-                    // already lives in org_data_files; a run needs only the
-                    // parameters it was executed with.
-                    const resp = await saveCalculation(token, newRun.name, newRun.inputs as any, results);
+                    const resp = await saveCalculation(token, newRun.name, newRun.inputs, results, decisionInputs);
                     if (resp?.run) {
                         const dbId = String(resp.run.id);
                         // Keep the in-memory results (already correct) — just swap the temp ID for the DB ID
                         setCalculationHistory(prev =>
-                            prev.map(r => r.id === newRun.id ? { ...r, id: dbId } : r)
+                            prev.map(r => r.id === newRun.id
+                                ? { ...r, id: dbId, hasDecisionSnapshot: Number(resp.run.has_decision_snapshot) === 1 }
+                                : r)
                         );
                         setActiveCalculationId(dbId);
                     }
                 } catch (e) {
                     console.warn('Failed to persist calculation to backend', e);
+                    setError('The indent was calculated, but the run and its decision inputs could not be saved. Run the calculation again before relying on its history.');
                 }
 
                 // v2 feedback loop: fill in what was actually indented and what
@@ -617,7 +595,7 @@ const AppContent: React.FC = () => {
                 try {
                     const sweep: Date[] = [];
                     for (let back = 1; back <= 21; back++) {
-                        sweep.push(addDays(inputs.currentDate, 3 - back));
+                        sweep.push(addDays(decisionInputs.currentDate, (decisionInputs.deliveryLagDays ?? 3) - back));
                     }
                     await syncOutcomes(
                         token,
@@ -640,7 +618,7 @@ const AppContent: React.FC = () => {
     }, [
         bondingData, indentData, purchaseData, plantCapacity, totalDailyRequirement, plannedDailyIndent,
         currentDate, centerMapping, standardStockCentre, standardStockGate,
-        availableStockCentre, availableStockGate, plantStartDate, seasonTotalDays, seasonalCrushingCapacity, constraints, currentUser, token
+        availableStockCentre, availableStockGate, plantStartDate, seasonTotalDays, seasonalCrushingCapacity, constraints, currentUser, token, orgSettings
     ]);
     
     const parseFileContent = (text: string): any[] => {

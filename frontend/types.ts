@@ -135,9 +135,7 @@ export interface CalculationInputs {
     seasonTotalDays: number;
     seasonalCrushingCapacity: number;
     constraints: Constraint[];
-    /** Late-season operator plan: planned total daily indent (qtl). When set (>0) and the
-     *  season is in its wind-down phase (week >= 14), the ML recommendation level follows
-     *  this plan (split across centres by throughput share) instead of requirement/maturity. */
+    /** Optional operator-confirmed wind-down indent for this calculation's delivery day, in qtl. */
     plannedDailyIndent?: number;
 
     /**
@@ -147,8 +145,6 @@ export interface CalculationInputs {
      */
     /** Days between placing an indent and the delivery it is raised for. Was 3. */
     deliveryLagDays?: number;
-    /** From this week of the season, follow the mill's own latest placement. Was 14. */
-    lateSeasonWeek?: number;
     /** Window of recent arrivals used to split the requirement by centre. Was 14. */
     throughputWindowDays?: number;
     /** Below this recent D-weight, fall back to the season average. Was 0.1. */
@@ -315,6 +311,8 @@ export interface IndentCalculationBreakdownRow {
 export interface CalculationResults {
     /** Arrival-rate method behind indentToRaise. Absent on runs saved before 8 Dec 2026. */
     maturityMethod?: 'model' | 'nowcast';
+    /** Operator-confirmed wind-down target after applying the mill constraint. */
+    windDownTarget?: number;
     dWeights: DWeights; // Global weights
     overrunPercentage: number;
     effectiveRequirement: number;
@@ -345,6 +343,7 @@ export interface CalculationResults {
 }
 
 export interface CalculationRun {
+    hasDecisionSnapshot?: boolean;
     /** Total recommended indent, stored at save time so the history list can
      *  show it without downloading the whole results payload. */
     totalIndent?: number;
@@ -352,7 +351,7 @@ export interface CalculationRun {
     id: string;
     name: string;
     timestamp: number;
-    inputs: Omit<CalculationInputs, 'bondingData' | 'indentData' | 'purchaseData'>;
+    inputs: Omit<CalculationInputs, 'bondingData' | 'indentData' | 'purchaseData'> & { isScenario?: boolean };
     results: CalculationResults;
     isScenario?: boolean;
     parentRunId?: string;
