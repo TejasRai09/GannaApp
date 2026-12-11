@@ -42,8 +42,12 @@ if (process.env.NODE_ENV === 'production') {
 // Middleware
 app.use(cors());
 app.use(compression());
-app.use('/api/org-data', express.json({ limit: '32mb' }));
-app.use(express.json({ limit: '10mb' }));
+const parseStandardJson = express.json({ limit: '10mb' });
+app.use((req, res, next) => {
+  // The upload route authorizes the user before inflating its larger body.
+  if (req.method === 'POST' && req.path.startsWith('/api/org-data/')) return next();
+  return parseStandardJson(req, res, next);
+});
 
 // Simple health check
 app.get('/api/health', (_req, res) => {

@@ -140,7 +140,7 @@ test('comma-grouped quantities and repeated receipts produce the same recommenda
     const expected = total(calculateRecommendedIndents(inputs));
     inputs.indentData = inputs.indentData.map(row => ({ ...row, 'Qty in Qtls': '1,00,000' }));
     inputs.purchaseData = inputs.purchaseData.flatMap(row => {
-        const formatted = { ...row, 'Qty in Qtls': '80,000' };
+        const formatted = { ...row, 'Qty in Qtls': '80,000', 'Indent Date': row['Indent Date'].split('-').reverse().join('-') + ' 00:00' };
         return [formatted, { ...formatted }];
     });
     assert.equal(total(calculateRecommendedIndents(inputs)), expected);

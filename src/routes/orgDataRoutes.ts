@@ -1,9 +1,9 @@
 // backend/src/routes/orgDataRoutes.ts
-import { Router } from 'express';
+import { Router, json } from 'express';
 import { pool } from '../db';
 import { requireAuth, AuthRequest, requireRole } from '../middleware/authMiddleware';
 import { auditFromReq } from '../services/auditLog';
-import { validateOperatingRows } from '../domain/operatingData';
+import { canonicalOperatingRows, validateOperatingRows } from '../domain/operatingData';
 
 const router = Router();
 const revisionSql = "SHA2(CONCAT(file_name, CHAR(0), data_json), 256)";
@@ -45,7 +45,7 @@ router.get('/my-org', requireAuth, async (req: AuthRequest, res) => {
  * Saves / overwrites the file for this org + type
  */
 // Uploading or replacing source data is an auditor action.
-router.post('/:type', requireAuth, requireRole('auditor'), async (req: AuthRequest, res) => {
+router.post('/:type', requireAuth, requireRole('auditor'), json({ limit: '32mb' }), async (req: AuthRequest, res) => {
   try {
     const orgId = req.user!.orgId;
     const rawType = req.params.type;
@@ -71,7 +71,7 @@ router.post('/:type', requireAuth, requireRole('auditor'), async (req: AuthReque
       return res.status(400).json({ ok: false, error: (err as Error).message });
     }
 
-    const dataJson = JSON.stringify(data);
+    const dataJson = JSON.stringify(canonicalOperatingRows(data));
 
     const connection = await pool.getConnection();
     let saved: { revision: string; last_updated: Date };

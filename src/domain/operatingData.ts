@@ -3,8 +3,8 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 export function parseBusinessDay(value: unknown): string | null {
   if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : null;
   const text = typeof value === 'string' ? value.trim() : '';
-  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:T\d{2}:\d{2}.*)?$/.exec(text);
-  const local = /^(\d{1,2})[-/.\s]([A-Za-z]{3,9}|\d{1,2})[-/.\s](\d{2}|\d{4})$/.exec(text);
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/.exec(text);
+  const local = /^(\d{1,2})[-/.\s]([A-Za-z]{3,9}|\d{1,2})[-/.\s](\d{2}|\d{4})(?: (?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)?$/.exec(text);
   if (!iso && !local) return null;
   const [y, m, d] = iso ? iso.slice(1) : [local![3], local![2], local![1]];
   const month = /^\d+$/.test(m) ? Number(m) : MONTHS.indexOf(m.slice(0, 3).toLowerCase()) + 1;
@@ -29,15 +29,42 @@ export function recordField(row: object, ...names: string[]): unknown {
   return undefined;
 }
 
-export function receiptIdentity(row: object): string {
+function receiptValues(row: object): string {
   const code = String(recordField(row, 'Code', 'c_Code') ?? '').trim();
-  const slip = recordField(row, 'Receipt ID', 'Purchase ID', 'Slip No', 'Weighment ID');
-  if (slip != null) return JSON.stringify([code, 'transaction', String(slip).trim()]);
   // Aggregate exports can legitimately carry several quantities for a centre
   // on one date. Compare exact aggregates rather than discarding the others.
   return JSON.stringify([code, parseBusinessDay(recordField(row, 'Purchase Date')),
     parseBusinessDay(recordField(row, 'Indent Date')), parseQuintals(recordField(row, 'Qty in Qtls', 'Qty')),
     String(recordField(row, 'No of Purchy') ?? '').trim()]);
+}
+
+export function receiptIdentity(row: object): string {
+  const slip = recordField(row, 'Receipt ID', 'Purchase ID', 'Slip No', 'Weighment ID');
+  if (slip == null) return receiptValues(row);
+  return JSON.stringify([String(recordField(row, 'Code', 'c_Code') ?? '').trim(), 'transaction', String(slip).trim()]);
+}
+
+export function uniqueReceiptRows<T extends object>(rows: T[]): T[] {
+  const seen = new Map<string, string>();
+  return rows.filter(row => {
+    const identity = receiptIdentity(row);
+    const values = receiptValues(row);
+    const previous = seen.get(identity);
+    if (previous !== undefined) {
+      if (previous !== values) throw new Error('Two receipts share a transaction ID but have different quantities or dates. Review the export.');
+      return false;
+    }
+    seen.set(identity, values);
+    return true;
+  });
+}
+
+export function canonicalOperatingRows(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+  const dateFields = new Map([['date', 'Date'], ['indentdate', 'Indent Date'], ['purchasedate', 'Purchase Date']]);
+  return rows.map(row => Object.fromEntries(Object.entries(row).map(([key, value]) => {
+    const dateField = dateFields.get(key.toLowerCase().replace(/\s/g, ''));
+    return dateField ? [dateField, parseBusinessDay(value) ?? value] : [key, value];
+  })));
 }
 
 export function validateOperatingRows(type: string, rows: unknown[]): void {

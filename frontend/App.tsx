@@ -1,4 +1,4 @@
-import { parseBusinessDay, parseQuintals, receiptIdentity, recordField } from '../src/domain/operatingData';
+import { parseBusinessDay, parseQuintals, receiptIdentity, recordField, uniqueReceiptRows } from '../src/domain/operatingData';
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { HomePage } from './pages/HomePage';
@@ -270,9 +270,7 @@ const AppContent: React.FC = () => {
                 const { settings } = await getOrgSettings(token);
                 if (cancelled) return;
                 setOrgSettings(settings);
-                if (isUsableSeasonStart(settings.seasonStartDate)) {
-                    setPlantStartDate(settings.seasonStartDate!);
-                }
+                setPlantStartDate(isUsableSeasonStart(settings.seasonStartDate) ? settings.seasonStartDate! : '');
                 if (settings.seasonTotalDays) setSeasonTotalDays(settings.seasonTotalDays);
                 if (settings.seasonalCrushingCapacity) {
                     setSeasonalCrushingCapacity(settings.seasonalCrushingCapacity);
@@ -671,10 +669,12 @@ const AppContent: React.FC = () => {
                     parsedData = parseFileContent(content);
                 }
             }
-            setter(await persistOrgFile(kind, file.name, parsedData, revision));
+            const rows = kind === 'purchase' ? uniqueReceiptRows(parsedData) : parsedData;
+            setter(await persistOrgFile(kind, file.name, rows, revision));
             setActiveCalculationId(null);
             setError(null);
             if (pad) setInfo(`Daily Indent Pad loaded for ${pad.centres} centres (${pad.firstDate} to ${pad.lastDate}).`);
+            else if (parsedData.length !== rows.length) setInfo(`Imported ${rows.length} rows. Skipped ${parsedData.length - rows.length} duplicate receipts.`);
         } catch (err: any) {
             setError(`Could not import ${file.name}. ${err.message}`);
         }

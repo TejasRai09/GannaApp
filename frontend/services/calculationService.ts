@@ -1,4 +1,4 @@
-import { parseBusinessDay, parseQuintals, receiptIdentity } from '../../src/domain/operatingData';
+import { parseBusinessDay, parseQuintals, uniqueReceiptRows } from '../../src/domain/operatingData';
 
 import type { 
     CalculationResults, 
@@ -85,13 +85,7 @@ const normalizeIndents = (data: any[], centerMapping: { [key: string]: string })
 };
 
 const normalizePurchases = (data: any[], centerMapping: { [key: string]: string }): NormalizedPurchase[] => {
-    const seen = new Set<string>();
-    return data.filter(row => {
-        const identity = receiptIdentity(row);
-        if (seen.has(identity)) return false;
-        seen.add(identity);
-        return true;
-    }).map(row => {
+    return uniqueReceiptRows(data).map(row => {
         const originalCentreId = findValue(row, ['Code', 'c_Code'])?.trim();
         const centreId = originalCentreId ? (centerMapping[originalCentreId] || originalCentreId) : undefined;
         return {
