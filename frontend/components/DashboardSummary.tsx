@@ -464,16 +464,9 @@ export const DashboardSummary: React.FC<Props> = (props) => {
         let total = 0;
         for (const [k, v] of files.receivedByDay) if (k >= coveredFrom && k <= files.lastPurchase) total += v;
         const days = daysFrom(coveredFrom, files.lastPurchase) + 1;
-        const weekAgo = addDaysIso(files.lastPurchase, -6);
-        const from = weekAgo > coveredFrom ? weekAgo : coveredFrom;
-        const lastDays: { iso: string; qty: number }[] = [];
-        for (let k = from; k <= files.lastPurchase; k = addDaysIso(k, 1)) {
-            lastDays.push({ iso: k, qty: files.receivedByDay.get(k) || 0 });
-        }
-        const lastTotal = lastDays.reduce((s, x) => s + x.qty, 0);
         return {
             start,
-            received: { total, days, avg: total / days, coveredFrom, wholeSeason, from, lastDays, perDay: lastTotal / lastDays.length },
+            received: { total, days, avg: total / days, coveredFrom, wholeSeason },
         };
     }, [seasonStart, run, files]);
 
@@ -658,21 +651,6 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                         </TipRows>
                     </>}
                 />
-                <SeasonMetric
-                    icon={ChartColumn}
-                    tone="blue"
-                    label="Daily average"
-                    value={qtl(season.received.perDay)}
-                    sub={`Average, ${day(season.received.from)} – ${day(files.lastPurchase)}`}
-                    info={<>
-                        <p>Average of the last {season.received.lastDays.length} days in the purchase file.</p>
-                        <TipRows>
-                            {season.received.lastDays.map(x => <TipRow key={x.iso} label={day(x.iso)} value={qtl(x.qty)} />)}
-                            <TipRow label="Average" value={`${qtl(season.received.perDay)} qtl`} total />
-                        </TipRows>
-                        <p>Season average: {qtl(season.received.avg)} per day.</p>
-                    </>}
-                />
                 {/* The yard only counts when it is this morning's. An older
                     balance is not today's yard, so it is not shown. */}
                 {yardNow && (
@@ -835,7 +813,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                     </div>
                 </section>
 
-                <section className={`${PANEL} dashboard-accuracy min-w-0 p-5 sm:p-6 flex flex-col`}>
+                <section className={`${PANEL} min-w-0 p-5 sm:p-6 flex flex-col`}>
                     <PanelHead
                         icon={Target}
                         tone="slate"
@@ -856,13 +834,6 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                         ) : (() => {
                             const plantAcc = fulfilmentPct(o.plantAbsError, o.requirement);
                             const appAcc = fulfilmentPct(o.appAbsError, o.requirement);
-                            const totals: { label: string; value: number; info: React.ReactNode }[] = [
-                                { label: 'Required', value: o.requirement, info: INFO.required },
-                                { label: 'Plant Indent', value: o.ordered, info: INFO.plantIndent },
-                                { label: 'Actual Receipt', value: o.arrived, info: INFO.actualReceipt },
-                                { label: 'Model Predicted Indent', value: o.appOrdered, info: INFO.mlIndent },
-                                { label: 'Model Arrival', value: o.appArrived, info: INFO.mlArrival },
-                            ];
                             return <>
                                 <div className="dashboard-stats flex-1">
                                     {plantAcc !== null && (
@@ -902,22 +873,6 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                             </>}
                                         />
                                     )}
-                                </div>
-                                <div className="mt-4">
-                                    <div className="dashboard-inset px-4 py-3">
-                                        <div className="text-xs font-semibold text-slate-600 mb-2.5">Totals for these {scoredDays} days · qtl</div>
-                                        <div className="dashboard-totals">
-                                            {totals.map(t => (
-                                                <div key={t.label} className="flex flex-col">
-                                                    <div className="text-xs font-medium text-slate-500">
-                                                        <Tipped text={t.label} info={t.info} />
-                                                    </div>
-                                                    {/* At the bottom, so the numbers line up when a name wraps. */}
-                                                    <div className="mt-auto pt-0.5 text-base font-bold tabular-nums text-slate-900">{qtl(t.value)}</div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
                                 </div>
                             </>;
                         })()}
