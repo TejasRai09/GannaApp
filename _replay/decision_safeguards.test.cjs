@@ -35,6 +35,9 @@ test('season history preserves partial comparisons, early actuals and open plant
     assert.equal(early.deliveryDate, '2026-10-30');
     assert.equal(early.ordered, 33200);
     assert.equal(early.winner, null);
+    assert.deepEqual([open, comparable, early].filter(scorecard.exports.hasCompleteComparison), [comparable]);
+    assert.equal(scorecard.exports.hasCompleteComparison({ ...comparable, appArrived: null }), false);
+    assert.equal(scorecard.exports.hasCompleteComparison({ ...comparable, arrived: 0 }), true);
 });
 
 const DAY = 86400000;

@@ -372,9 +372,9 @@ export const DifferenceChart: React.FC<{
                 <Readout x={x(a)} top={M.top} width={width}>
                     <div className="font-semibold text-white mb-1">{dayLabel(ad.iso)}</div>
                     <div className="space-y-0.5">
-                        <ReadRow label="Required" value={qtl(ad.required)} strong />
-                        <ReadRow swatch={<LineKey color={ON_DARK.plant} />} label="Actual Receipt" value={qtl(ad.arrived)} extra={signed(ap.plant)} />
-                        <ReadRow swatch={<LineKey color={ON_DARK.ml} dashed />} label="Model Arrival" value={qtl(ad.mlArrived)} extra={signed(ap.ml)} />
+                            <ReadRow label="Requirement" value={qtl(ad.required)} strong />
+                            <ReadRow swatch={<LineKey color={ON_DARK.plant} />} label="Receipt" value={qtl(ad.arrived)} extra={signed(ap.plant)} />
+                            <ReadRow swatch={<LineKey color={ON_DARK.ml} dashed />} label="Model Receipt (Expected)" value={qtl(ad.mlArrived)} extra={signed(ap.ml)} />
                     </div>
                 </Readout>
             )}

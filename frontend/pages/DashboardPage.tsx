@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { Page, DataType } from '../App';
-import type { CalculationRun, StoredData, Bonding, YardBalanceRow } from '../types';
+import type { StoredData, Bonding, YardBalanceRow } from '../types';
 import { Info, Calculator, History, Database, BarChart3 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { can } from '../services/permissions';
@@ -16,18 +16,13 @@ interface DashboardProps {
     onNavigate: (page: Page) => void;
     onLogout: () => void;
     onGoToCalculator: () => void;
-    onViewHistoryItem: (id: string) => void;
-    onClearAllData: () => void;
     bondingData: StoredData<Bonding> | null;
     indentData: StoredData<any> | null;
     purchaseData: StoredData<any> | null;
     yardBalanceData: StoredData<YardBalanceRow> | null;
-    calculationHistory: CalculationRun[];
     infoMessage: string | null;
     errorMessage?: string | null;
     orgSeasonStartDate?: string | null;
-    deliveryLagDays?: number;
-    seasonalCrushingCapacity: number;
     centerMapping: { [key: string]: string };
     handleFileUpdate: (key: DataType, setter: (data: StoredData<any> | null) => void, file: File) => void;
     handleMappingFileUpload: (file: File) => void;
@@ -49,8 +44,8 @@ interface DashboardProps {
 
 export const DashboardPage: React.FC<DashboardProps> = (props) => {
     const {
-        onNavigate, onLogout, onGoToCalculator, onViewHistoryItem,
-        bondingData, indentData, purchaseData, yardBalanceData, calculationHistory, infoMessage,
+        onNavigate, onLogout, onGoToCalculator,
+        bondingData, indentData, purchaseData, yardBalanceData, infoMessage,
         centerMapping, handleFileUpdate, handleMappingFileUpload, handleDeleteData,
         openDataGridModal, openManualAppendModal,
         dataGridModal, manualAppendModal, closeDataGridModal, closeManualAppendModal,
@@ -109,18 +104,12 @@ export const DashboardPage: React.FC<DashboardProps> = (props) => {
 
                 <ErrorBoundary section="Dashboard">
                     <DashboardSummary
-                        calculationHistory={calculationHistory}
-                        bondingData={bondingData}
                         indentData={indentData}
                         purchaseData={purchaseData}
                         yardBalanceData={yardBalanceData}
                         seasonStart={props.orgSeasonStartDate ?? null}
-                        deliveryLagDays={props.deliveryLagDays}
-                        canCalculate={canCalculate}
                         actions={actions}
-                        onViewRun={onViewHistoryItem}
                         onOpenScorecard={() => onNavigate('variance')}
-                        onGoToCalculator={onGoToCalculator}
                     />
                 </ErrorBoundary>
             </main>

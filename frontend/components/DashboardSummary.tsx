@@ -1,1036 +1,233 @@
-import { parseBusinessDay, parseQuintals, receiptIdentity } from '../../src/domain/operatingData';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-    AlertTriangle, ArrowRight, BrainCircuit, CalendarDays, ChartColumn, ChartLine,
-    ClipboardCheck, Clock, Factory, Loader2, Target, Truck, Warehouse, type LucideIcon,
+    ArrowRight, BrainCircuit, CalendarDays, ChartColumn, ChartLine,
+    ClipboardCheck, Factory, Target, Truck, Warehouse, type LucideIcon,
 } from 'lucide-react';
-import type { CalculationRun, IndentResultRow, StoredData, YardBalanceRow } from '../types';
+import { parseBusinessDay, parseQuintals, recordField, uniqueReceiptRows } from '../../src/domain/operatingData';
+import { hasCompleteComparison } from '../../src/domain/scorecardHistory';
+import type { StoredData, YardBalanceRow } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { addDays } from '../services/dateUtils';
-import { isPadIndent } from '../services/indentPadParser';
-import {
-    getScorecard, fulfilmentPct, biasPct, toIsoDate,
-    type Scorecard,
-} from '../services/feedbackService';
-import { InfoTip, TipRow, TipRows } from './InfoTip';
+import { fulfilmentPct, getScorecard, toIsoDate, type Scorecard } from '../services/feedbackService';
 import { DeliveryHistoryTable } from './DeliveryHistoryTable';
-import {
-    BoxKey, DifferenceChart, LineKey, ReceivedChart, SERIES,
-    type DifferenceDay, type ReceivedDay,
-} from './DashboardCharts';
+import { DifferenceChart, LineKey, ReceivedChart, SERIES, type DifferenceDay, type ReceivedDay } from './DashboardCharts';
 
 interface Props {
-    calculationHistory: CalculationRun[];
-    bondingData: StoredData<any> | null;
     indentData: StoredData<any> | null;
     purchaseData: StoredData<any> | null;
     yardBalanceData: StoredData<YardBalanceRow> | null;
-    /** The season start from the organisation's settings, YYYY-MM-DD. */
     seasonStart: string | null;
-    deliveryLagDays?: number;
-    canCalculate: boolean;
-    /** Buttons for the top right, chosen by the page for the user's role. */
     actions?: React.ReactNode;
-    onViewRun: (id: string) => void;
     onOpenScorecard: () => void;
-    onGoToCalculator: () => void;
 }
 
-// ── Formatting ───────────────────────────────────────────────────────────────
+const qtl = (value: number) => Math.round(value).toLocaleString('en-IN');
+const day = (iso: string) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', {
+    day: 'numeric', month: 'short', timeZone: 'UTC',
+});
 
-/** Quintals in Indian grouping, the way the mill reads them: 1,27,525. */
-const qtl = (v: number) => Math.round(v).toLocaleString('en-IN');
-const pct = (v: number) => `${v.toFixed(1)}%`;
-const signedQtl = (v: number) => `${v > 0 ? '+' : ''}${qtl(v)}`;
-
-const DAY_MS = 86400000;
-const isoOf = parseBusinessDay;
-const addDaysIso = (iso: string, n: number) =>
-    new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
-const daysFrom = (a: string, b: string) =>
-    Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
-/** "7 Dec" */
-const day = (iso: string) =>
-    new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-/** "8 Dec, 15:54", in the reader's own time. */
-const when = (t: number | string) =>
-    new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-
-/** A column of a data file, whatever its exact spelling. */
-const pick = (row: any, names: string[]): any => {
-    if (!row) return undefined;
-    for (const n of names) if (row[n] !== undefined) return row[n];
-    const keys = Object.keys(row);
-    for (const n of names) {
-        const k = keys.find(x => x.trim().toLowerCase() === n.toLowerCase());
-        if (k) return row[k];
-    }
-    return undefined;
-};
-const qtyOf = (row: any) => parseQuintals(pick(row, ['Qty in Qtls', 'Qty'])) ?? 0;
-const isGateRow = (r: IndentResultRow) => r.isGate ?? /gate/i.test(r.centreName || '');
-
-// ── Small pieces ─────────────────────────────────────────────────────────────
-
-const PANEL = 'dashboard-panel';
-const LINK = 'dashboard-link';
-
-type Tone = 'navy' | 'plant' | 'ml' | 'blue' | 'slate';
-const TONE: Record<Tone, string> = {
+const tones = {
     navy: 'bg-blue-100 text-[#003580]',
     plant: 'bg-emerald-100 text-emerald-700',
-    ml: 'bg-indigo-100 text-indigo-700',
+    model: 'bg-indigo-100 text-indigo-700',
     blue: 'bg-sky-100 text-sky-700',
     slate: 'bg-slate-100 text-slate-600',
 };
 
-const IconChip: React.FC<{ icon: LucideIcon; tone: Tone }> = ({ icon: Icon, tone }) => (
-    <span className={`inline-flex items-center justify-center size-10 rounded-xl flex-shrink-0 ${TONE[tone]}`}>
+const IconChip: React.FC<{ icon: LucideIcon; tone: keyof typeof tones }> = ({ icon: Icon, tone }) => (
+    <span className={`inline-flex items-center justify-center size-10 rounded-xl shrink-0 ${tones[tone]}`}>
         <Icon size={18} aria-hidden="true" />
     </span>
 );
 
-/**
- * A label followed by its (i). When the label wraps, the (i) stays on the
- * line with the last word instead of dropping onto a line of its own.
- */
-const Tipped: React.FC<{ text: string; info: React.ReactNode }> = ({ text, info }) => {
-    const cut = text.lastIndexOf(' ') + 1;
-    return <>
-        {text.slice(0, cut)}
-        <span className="whitespace-nowrap">
-            {text.slice(cut)}{' '}
-            <InfoTip title={text}>{info}</InfoTip>
-        </span>
-    </>;
-};
-
-/** A panel's heading: icon, title with its (i), a line under it, and a link on the right. */
 const PanelHead: React.FC<{
-    icon: LucideIcon; tone: Tone; title: string; info?: React.ReactNode; sub?: React.ReactNode; right?: React.ReactNode;
-}> = ({ icon, tone, title, info, sub, right }) => (
-    <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-        <div className="flex flex-1 items-center gap-3 min-w-0">
+    icon: LucideIcon; tone: keyof typeof tones; title: string; sub?: string; right?: React.ReactNode;
+}> = ({ icon, tone, title, sub, right }) => (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
             <IconChip icon={icon} tone={tone} />
-            <div className="flex-1 min-w-0">
-                <h2 className="dashboard-panel-title">
-                    {info ? <Tipped text={title} info={info} /> : title}
-                </h2>
-                {sub && <div className="mt-0.5 text-sm text-slate-600">{sub}</div>}
+            <div>
+                <h2 className="dashboard-panel-title">{title}</h2>
+                {sub && <p className="mt-0.5 text-sm text-slate-600">{sub}</p>}
             </div>
         </div>
         {right}
     </div>
 );
 
-/** A small capitalised label with its (i). */
-const Label: React.FC<{ text: string; info: React.ReactNode }> = ({ text, info }) => (
-    <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-        <Tipped text={text} info={info} />
-    </div>
-);
-
 const SeasonMetric: React.FC<{
-    icon: LucideIcon; tone: Tone; label: string; info: React.ReactNode; value: string; sub: string;
-}> = ({ icon, tone, label, info, value, sub }) => (
+    icon: LucideIcon; tone: keyof typeof tones; label: string; value: number; sub: string;
+}> = ({ icon, tone, label, value, sub }) => (
     <div className="dashboard-panel dashboard-metric">
         <IconChip icon={icon} tone={tone} />
         <div className="min-w-0">
-            <Label text={label} info={info} />
-            <div className="dashboard-metric-value">
-                {value}<span className="dashboard-unit">qtl</span>
-            </div>
-            <div className="mt-1 text-xs leading-normal text-slate-600">{sub}</div>
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">{label}</h2>
+            <div className="dashboard-metric-value">{qtl(value)}<span className="dashboard-unit">qtl</span></div>
+            <div className="mt-1 text-xs text-slate-600">{sub}</div>
         </div>
     </div>
 );
 
-/**
- * One accuracy figure: icon and (i) on top, then its name, number and one
- * line. Side by side, the tiles share their rows, so when one name wraps the
- * numbers still line up.
- */
-const Tile: React.FC<{ icon: LucideIcon; tone: Tone; label: string; info: React.ReactNode; value: string; sub?: React.ReactNode }> =
-    ({ icon, tone, label, info, value, sub }) => (
-        <div className={`dashboard-stat dashboard-stat-${tone}`}>
-            <div className="flex items-center justify-between gap-2">
-                <IconChip icon={icon} tone={tone} />
-                <InfoTip title={label}>{info}</InfoTip>
-            </div>
-            <div className="dashboard-stat-label">{label}</div>
-            <div className="dashboard-stat-value">{value}</div>
-            {sub && <div className="mt-1 text-xs leading-relaxed text-slate-600">{sub}</div>}
-        </div>
-    );
-
-/** Gate or centres, inside the indent card. */
-const MiniBox: React.FC<{ label: string; info: React.ReactNode; value: string }> = ({ label, info, value }) => (
-    <div className="dashboard-inset px-3.5 py-3">
-        <Label text={label} info={info} />
-        <div className="mt-1 text-xl font-bold tabular-nums tracking-tight text-slate-900">
-            {value}<span className="ml-1 text-xs font-medium text-slate-500">qtl</span>
-        </div>
+const AccuracyTile: React.FC<{
+    icon: LucideIcon; tone: 'plant' | 'model'; label: string; value: number;
+}> = ({ icon, tone, label, value }) => (
+    <div className={`dashboard-stat dashboard-stat-${tone === 'model' ? 'ml' : tone}`}>
+        <IconChip icon={icon} tone={tone} />
+        <div className="dashboard-stat-label">{label}</div>
+        <div className="dashboard-stat-value">{value.toFixed(1)}%</div>
     </div>
 );
 
-const WarnPill: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium">
-        <AlertTriangle size={12} aria-hidden="true" />
-        {children}
-    </span>
-);
-
-const Note: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-    <div className="flex items-start gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-sm">
-        <AlertTriangle size={16} className="mt-0.5 flex-shrink-0" aria-hidden="true" />
-        <span>{children}</span>
-    </div>
-);
-
-const Muted: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-    <p className="dashboard-empty">{children}</p>
-);
-
-const Loading = () => (
-    <p className="dashboard-empty flex items-center gap-2" role="status">
-        <Loader2 size={16} className="animate-spin" aria-hidden="true" /> Loading…
-    </p>
-);
-
-/** Which way the period went overall, worded as the Scorecard page words it. */
-const direction = (p: number | null) => {
-    if (p === null) return '';
-    const v = Math.abs(p).toFixed(1);
-    return v === '0.0' ? 'overall same as required'
-        : p > 0 ? `overall ${v}% more than required` : `overall ${v}% less than required`;
-};
-
-// ── The indent lifecycle table ───────────────────────────────────────────────
-
-/** One day of an indent's cane: arrived (in the purchase file), expected, or not known. */
-interface LifeCell { qty: number | null; kind: 'arrived' | 'expected' | 'unknown' }
-interface LifeRow {
-    /** Delivery date. */
-    iso: string;
-    /** The day the indent was placed. */
-    issue: string;
-    status: 'partly' | 'fully' | 'model';
-    indent: number;
-    /** Cane arrived so far; null for the model's row, which is not placed yet. */
-    received: number | null;
-    /** D1, D2, D3, D4 and later. */
-    cells: LifeCell[];
-}
-
-const LIFE_STATUS: Record<LifeRow['status'], { label: string; className: string }> = {
-    partly: { label: 'Partially open', className: 'bg-yellow-100 text-yellow-800' },
-    fully: { label: 'Fully open', className: 'bg-sky-100 text-sky-800' },
-    model: { label: 'Model Predicted', className: 'bg-indigo-100 text-indigo-800' },
-};
-
-const LIFE_CELL: Record<LifeCell['kind'], string> = {
-    arrived: 'text-blue-700 font-medium',
-    expected: 'bg-orange-50 text-orange-800 italic',
-    unknown: 'text-slate-300',
-};
-
-const D_COLS: { head: string; info: string }[] = [
-    { head: 'D1', info: 'Cane that came on the delivery date.' },
-    { head: 'D2', info: 'Cane that came the day after the delivery date.' },
-    { head: 'D3', info: 'Cane that came two days after the delivery date.' },
-    { head: 'D4+', info: 'Cane that came three or more days after the delivery date.' },
-];
-
-/** Below this many complete days the Scorecard names no winner; said here too. */
-const MIN_DAYS = 10;
-/** Days shown in the cane received chart. */
-const CHART_DAYS = 30;
-
-// ─────────────────────────────────────────────────────────────────────────────
-
-export const DashboardSummary: React.FC<Props> = (props) => {
-    const {
-        calculationHistory, bondingData, indentData, purchaseData, yardBalanceData,
-        seasonStart, canCalculate, actions, onViewRun, onOpenScorecard, onGoToCalculator,
-    } = props;
+export const DashboardSummary: React.FC<Props> = ({
+    indentData, purchaseData, yardBalanceData, seasonStart, actions, onOpenScorecard,
+}) => {
     const { token } = useAuth();
-    const todayIso = toIsoDate(new Date());
-    const yesterdayIso = addDaysIso(todayIso, -1);
-
-    // ── What the files hold ──
-    const files = useMemo(() => {
-        const receivedByDay = new Map<string, number>();
-        // Cane against each indent (by its delivery date), by the day it came:
-        // [D1 on the day, D2 the day after, D3, D4 and later].
-        const arrivalsByIndent = new Map<string, number[]>();
-        let lastPurchase = '';
-        let firstPurchase = '';
-        const seenReceipts = new Set<string>();
-        for (const r of purchaseData?.data ?? []) {
-            const k = isoOf(pick(r, ['Purchase Date']));
-            // Up to yesterday only. A file exported during the day holds part
-            // of today, and part of a day is not that day's receipts.
-            if (!k || k > yesterdayIso) continue;
-            const identity = receiptIdentity(r);
-            if (seenReceipts.has(identity)) continue;
-            seenReceipts.add(identity);
-            const q = qtyOf(r);
-            receivedByDay.set(k, (receivedByDay.get(k) || 0) + q);
-            if (k > lastPurchase) lastPurchase = k;
-            if (!firstPurchase || k < firstPurchase) firstPurchase = k;
-            const di = isoOf(pick(r, ['Indent Date']));
-            if (di) {
-                const a = arrivalsByIndent.get(di) || [0, 0, 0, 0];
-                a[Math.min(3, Math.max(0, daysFrom(di, k)))] += q;
-                arrivalsByIndent.set(di, a);
-            }
+    const today = toIsoDate(new Date());
+    const [score, setScore] = useState<Scorecard>();
+    const [scoreError, setScoreError] = useState(false);
+    const receipts = useMemo(() => {
+        const totals = new Map<string, number>();
+        for (const row of uniqueReceiptRows(purchaseData?.data ?? [])) {
+            const date = parseBusinessDay(recordField(row, 'Purchase Date'));
+            const quantity = parseQuintals(recordField(row, 'Qty in Qtls', 'Qty'));
+            if (date && date < today && quantity !== null) totals.set(date, (totals.get(date) ?? 0) + quantity);
         }
-        let lastIndent = '';
-        const indentByDay = new Map<string, number>();
-        for (const r of indentData?.data ?? []) {
-            const k = isoOf(pick(r, ['Indent Date']));
-            if (!k) continue;
-            indentByDay.set(k, (indentByDay.get(k) || 0) + qtyOf(r));
-            if (k > lastIndent) lastIndent = k;
-        }
-        let yard: { date: string; gate: number; centre: number } | null = null;
-        for (const r of yardBalanceData?.data ?? []) {
-            const k = isoOf(pick(r, ['Date']));
-            if (!k || (yard && k <= yard.date)) continue;
-            yard = {
-                date: k,
-                gate: parseFloat(String(pick(r, ['Gate']) ?? '')) || 0,
-                centre: parseFloat(String(pick(r, ['Centre', 'Center']) ?? '')) || 0,
-            };
-        }
-        return { receivedByDay, arrivalsByIndent, indentByDay, lastPurchase, firstPurchase, lastIndent, yard };
-    }, [purchaseData, indentData, yardBalanceData, yesterdayIso]);
+        return [...totals].sort(([a], [b]) => a.localeCompare(b));
+    }, [purchaseData, today]);
 
-    const missing = [
-        !bondingData?.data?.length && 'Bonding',
-        !indentData?.data?.length && 'Indent',
-        !purchaseData?.data?.length && 'Purchase',
-    ].filter(Boolean) as string[];
-
-    // ── The latest calculation ──
-    const run = calculationHistory.find(item => !item.isScenario) ?? null;
-    const latest = useMemo(() => {
-        const rows = run?.results?.tableData ?? [];
-        if (!run || rows.length === 0) return null;
-        const runIso = isoOf(run.inputs.currentDate);
-        if (!runIso) return null;
-        const lag = run.inputs.deliveryLagDays ?? props.deliveryLagDays ?? 3;
-        const forIso = addDaysIso(runIso, lag);
-        let total = 0, gate = 0, required = 0, expected = 0, centresIndented = 0;
-        let allRated = true;
-        for (const r of rows) {
-            const ind = Number(r.indentToRaise) || 0;
-            total += ind;
-            if (isGateRow(r)) gate += ind; else if (ind > 0) centresIndented += 1;
-            required += Number(r.mlAdjusted ?? r.adjusted) || 0;
-            if (ind > 0) {
-                if (r.mlMaturity && r.mlMaturity > 0) expected += ind * r.mlMaturity;
-                else allRated = false;
-            }
-        }
-        const target = Number(run.results.effectiveRequirement) || 0;
-        return {
-            runIso, forIso, lag, total, gate, centres: total - gate, centresIndented, required, target,
-            expected: allRated && total > 0 ? expected : null,
-            windDown: run.results.windDownTarget !== undefined,
-            stock: {
-                gateStd: Number(run.inputs.standardStockGate) || 0,
-                gateNow: Number(run.inputs.availableStockGate) || 0,
-                centreStd: Number(run.inputs.standardStockCentre) || 0,
-                centreNow: Number(run.inputs.availableStockCentre) || 0,
-            },
-            dailyRequirement: Number(run.inputs.totalDailyRequirement) || 0,
-            capacity: Number(run.inputs.plantCapacity ?? 100),
-        };
-    }, [run, props.deliveryLagDays]);
-
-    // The run's detail arrives a moment after the list. Wait for it rather than
-    // print zeros, and say so if it never comes.
-    const runLoading = !!run && (run.results?.tableData?.length ?? 0) === 0;
-    const [timedOut, setTimedOut] = useState(false);
-    useEffect(() => {
-        if (!runLoading) { setTimedOut(false); return; }
-        const t = setTimeout(() => setTimedOut(true), 20000);
-        return () => clearTimeout(t);
-    }, [runLoading, run?.id]);
-
-    // Newest upload of any file. If it came after the run, the run did not see it.
-    const newestUpload = Math.max(0, ...[bondingData, indentData, purchaseData, yardBalanceData]
-        .map(f => (f?.lastUpdated ? new Date(f.lastUpdated).getTime() : 0))
-        .filter(Number.isFinite));
-    // How fresh the calculation is, said once, under its number.
-    const filesAfterRun = !!run && newestUpload > run.timestamp + 60_000;
-    const runOld = !!latest && latest.runIso < todayIso;
-
-    // ── Season and cane received ──
-    const season = useMemo(() => {
-        const start = isoOf(seasonStart) ?? isoOf(run?.inputs?.plantStartDate) ?? (files.firstPurchase || null);
-        if (!start || !files.lastPurchase || files.lastPurchase < start) return null;
-        // A purchase file that starts after the season did is not a season
-        // total; name the days it does cover instead.
-        const coveredFrom = files.firstPurchase > start ? files.firstPurchase : start;
-        const wholeSeason = coveredFrom <= addDaysIso(start, 1);
-        let total = 0;
-        for (const [k, v] of files.receivedByDay) if (k >= coveredFrom && k <= files.lastPurchase) total += v;
-        const days = daysFrom(coveredFrom, files.lastPurchase) + 1;
-        return {
-            start,
-            received: { total, days, avg: total / days, coveredFrom, wholeSeason },
-        };
-    }, [seasonStart, run, files]);
-
-    // The chart's days: the last month of the purchase file, inside the season.
-    const receivedDays = useMemo<ReceivedDay[]>(() => {
-        if (!season?.received || !files.lastPurchase) return [];
-        const monthAgo = addDaysIso(files.lastPurchase, -(CHART_DAYS - 1));
-        const from = monthAgo > season.received.coveredFrom ? monthAgo : season.received.coveredFrom;
-        const out: ReceivedDay[] = [];
-        for (let k = from; k <= files.lastPurchase; k = addDaysIso(k, 1)) {
-            out.push({ iso: k, qty: files.receivedByDay.has(k) ? files.receivedByDay.get(k)! : null });
-        }
-        return out;
-    }, [season, files]);
-
-    const purchaseBehind = files.lastPurchase ? daysFrom(files.lastPurchase, yesterdayIso) : null;
-    const yardNow = files.yard && files.yard.date >= yesterdayIso ? files.yard : null;
-
-    // ── Indent lifecycle: indents whose cane is still arriving, D1 to D4 ──
-    // Only open indents. Once an indent's four days are all in, it belongs to
-    // the complete days in the table below, and is not shown twice.
-    const lifecycle = useMemo(() => {
-        const last = files.lastPurchase;
-        if (!last) return null;
-        const lag = latest?.lag ?? props.deliveryLagDays ?? 3;
-
-        // How an indent's cane comes in, per quintal indented, from the last
-        // seven indents whose four days are all in the purchase file.
-        let pattern: number[] | null = null;
-        let patternFrom = '', patternTo = '';
-        let indented = 0;
-        const came = [0, 0, 0, 0];
-        for (let k = 3; k < 10; k++) {
-            const key = addDaysIso(last, -k);
-            const q = files.indentByDay.get(key) || 0;
-            const got = files.arrivalsByIndent.get(key);
-            if (q <= 0 || !got) continue;
-            indented += q;
-            for (let l = 0; l < 4; l++) came[l] += got[l];
-            if (!patternTo) patternTo = key;
-            patternFrom = key;
-        }
-        if (indented > 0) pattern = came.map(v => v / indented);
-
-        const rows: LifeRow[] = [];
-        // Open from two days before the last receipts: that indent's fourth
-        // day is the first one not in the purchase file.
-        const openDates = [...new Set([...files.indentByDay.keys(), ...files.arrivalsByIndent.keys()])]
-            .filter(d => d > addDaysIso(last, -3)).sort();
-        for (const d of openDates) {
-            const indent = files.indentByDay.get(d) || 0;
-            const seen = files.arrivalsByIndent.get(d) || [0, 0, 0, 0];
-            const cells = [0, 1, 2, 3].map((l): LifeCell =>
-                addDaysIso(d, l) <= last
-                    ? { qty: seen[l], kind: 'arrived' }
-                    : indent > 0 && pattern
-                        ? { qty: Math.max(0, indent * pattern[l] - seen[l]), kind: 'expected' }
-                        : { qty: null, kind: 'unknown' });
-            const arrived = cells.filter(c => c.kind === 'arrived');
-            const received = seen.reduce((sum, qty) => sum + qty, 0);
-            if (indent <= 0 && received === 0) continue;
-            rows.push({
-                iso: d, issue: addDaysIso(d, -lag), status: arrived.length || received > 0 ? 'partly' : 'fully', indent,
-                received, cells,
-            });
-        }
-
-        // The model's indent for the next day, while it is still to be placed.
-        // Its days add up to the arrival the model itself expects, as on the
-        // indent card, spread over the days the way recent indents came in.
-        let model = false;
-        if (latest && !latest.windDown && latest.forIso > files.lastIndent && latest.forIso >= todayIso) {
-            const share = pattern ? pattern.reduce((s, v) => s + v, 0) : 0;
-            const expected = latest.expected;
-            rows.push({
-                iso: latest.forIso, issue: latest.runIso, status: 'model', indent: latest.total, received: null,
-                cells: [0, 1, 2, 3].map((l): LifeCell => expected !== null && pattern && share > 0
-                    ? { qty: (expected * pattern[l]) / share, kind: 'expected' }
-                    : { qty: null, kind: 'unknown' }),
-            });
-            model = true;
-        }
-        return { rows, pattern, patternFrom, patternTo, last, lag, model };
-    }, [files, latest, todayIso, props.deliveryLagDays]);
-
-    // ── Scorecard: the same call and period as the Scorecard page opens with ──
-    const [score, setScore] = useState<Scorecard | null>(null);
-    const [scoreError, setScoreError] = useState<string | null>(null);
-    const scoreStart = isoOf(seasonStart) ?? season?.start ?? (files.firstPurchase || null);
+    const from = parseBusinessDay(seasonStart) ?? receipts[0]?.[0] ?? toIsoDate(addDays(new Date(), -30));
     useEffect(() => {
         if (!token) return;
         let cancelled = false;
-        const today = new Date();
-        const from = scoreStart ? new Date(scoreStart + 'T12:00:00') : addDays(today, -30);
-        const minimumEnd = addDaysIso(todayIso, 7);
-        const through = files.lastIndent > minimumEnd ? files.lastIndent : minimumEnd;
-        getScorecard(token, from, new Date(through + 'T12:00:00'), 'improved')
-            .then(s => { if (!cancelled) { setScore(s); setScoreError(null); } })
-            .catch(e => { if (!cancelled) setScoreError(e?.message || 'Could not load the scorecard'); });
+        setScoreError(false);
+        getScorecard(token, new Date(from + 'T12:00:00'), new Date(today + 'T12:00:00'), 'improved')
+            .then(result => { if (!cancelled) setScore(result); })
+            .catch(() => { if (!cancelled) setScoreError(true); });
         return () => { cancelled = true; };
-    }, [token, scoreStart, files.lastIndent, todayIso, indentData?.lastUpdated, purchaseData?.lastUpdated]);
+    }, [token, from, today, indentData?.lastUpdated, purchaseData?.lastUpdated]);
 
-    const o = score?.overall;
-    const scoredDays = o?.days ?? 0;
-    const closedDeliveries = (score?.historyByDay ?? []).filter(row => row.closed);
-    const newestScored = score?.byDay?.[0]?.deliveryDate ? String(score.byDay[0].deliveryDate).slice(0, 10) : null;
-    const lastComplete = files.lastPurchase ? addDaysIso(files.lastPurchase, -3) : null;
-    const closedDate = lastComplete && lastComplete >= files.firstPurchase && (!season || lastComplete >= season.start)
-        ? lastComplete : null;
-    const closedForecasts = (score?.forecastByDay ?? []).filter(f => f.deliveryDate === closedDate);
-    const closedForecast = closedForecasts.find(f => f.source === 'saved') ?? closedForecasts[0];
-    const closedReceipts = closedDate ? files.arrivalsByIndent.get(closedDate) : undefined;
-    const closedValues = closedDate ? [
-        { label: closedForecast?.source === 'recalculated' ? 'Model arrival (recalculated)' : 'Model-predicted arrival',
-          value: closedForecast ? Number(closedForecast.expected) : null },
-        { label: 'Actual receipt', value: closedReceipts ? closedReceipts.reduce((sum, qty) => sum + qty, 0) : null },
-        { label: 'Plant team indent', value: files.indentByDay.get(closedDate) ?? null },
-    ] : [];
-    const periodLine = [
-        scoreStart && `Season from ${day(scoreStart)}`,
-        newestScored && `${scoredDays} comparable day${scoredDays === 1 ? '' : 's'} through ${day(newestScored)}`,
-    ].filter(Boolean).join(' · ');
+    const completed = (score?.historyByDay ?? []).filter(hasCompleteComparison);
+    const latest = completed[0];
+    const through = latest?.deliveryDate;
+    const receiptDays: ReceivedDay[] = through
+        ? receipts.filter(([date]) => date >= from && date <= through).map(([iso, qty]) => ({ iso, qty }))
+        : [];
+    const receiptTotal = receiptDays.reduce((sum, row) => sum + (row.qty ?? 0), 0);
+    const yard = yardBalanceData?.data.find(row => parseBusinessDay(recordField(row, 'Date')) === today);
+    const yardGate = yard ? parseQuintals(recordField(yard, 'Gate')) : null;
+    const yardCentre = yard ? parseQuintals(recordField(yard, 'Centre', 'Center')) : null;
+    const showYard = yardGate !== null && yardCentre !== null;
 
-    const diffDays = useMemo<DifferenceDay[]>(() =>
-        (score?.byDay ?? [])
-            .filter(d => d.requirement > 0)
-            .map(d => ({ iso: String(d.deliveryDate).slice(0, 10), required: d.requirement, arrived: d.arrived, mlArrived: d.appArrived }))
-            .sort((a, b) => (a.iso < b.iso ? -1 : a.iso > b.iso ? 1 : 0)),
-    [score]);
-
-    const pad = isPadIndent(indentData?.data);
+    const totals = score?.overall;
+    const plantAccuracy = totals ? fulfilmentPct(totals.plantAbsError, totals.requirement) : null;
+    const modelAccuracy = totals ? fulfilmentPct(totals.appAbsError, totals.requirement) : null;
+    const differences: DifferenceDay[] = [...completed].reverse().map(row => ({
+        iso: row.deliveryDate, required: row.requirement, arrived: row.arrived, mlArrived: row.appArrived,
+    }));
 
     return (
         <div className="dashboard-content">
             <section className="dashboard-hero" aria-labelledby="dashboard-title">
                 <div className="min-w-0">
-                    <div className="dashboard-date">
-                        <CalendarDays size={16} aria-hidden="true" />
-                        {new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-                    </div>
+                    {through && <div className="dashboard-date"><CalendarDays size={16} aria-hidden="true" />Through {day(through)}</div>}
                     <h1 id="dashboard-title">Cane operations</h1>
-                    <div className="dashboard-receipts">
-                        <span className="inline-flex items-center gap-2">
-                            {purchaseBehind === 0 && <span className="dashboard-status-dot" aria-hidden="true" />}
-                            {files.lastPurchase ? `Cane receipts up to ${day(files.lastPurchase)}` : 'No cane receipts uploaded yet'}
-                        </span>
-                        <InfoTip title="Data in the app" onDark>
-                            <TipRows>
-                                {files.lastPurchase && <TipRow label="Cane receipts (purchase file)" value={`up to ${day(files.lastPurchase)}`} />}
-                                {files.lastIndent && <TipRow label="Indents (indent file)" value={`up to ${day(files.lastIndent)}`} />}
-                                {files.yard && <TipRow label="Yard balance" value={`up to ${day(files.yard.date)}`} />}
-                            </TipRows>
-                            {purchaseData?.lastUpdated && <p>Purchase file uploaded {when(purchaseData.lastUpdated)}.</p>}
-                            {indentData?.lastUpdated && <p>Indent file uploaded {when(indentData.lastUpdated)}{pad ? ', from the Daily Indent Pad' : ''}.</p>}
-                            <p>Cane receipts should reach yesterday, {day(yesterdayIso)}.</p>
-                        </InfoTip>
-                        {purchaseBehind !== null && purchaseBehind > 0 && (
-                            <WarnPill>{purchaseBehind} day{purchaseBehind === 1 ? '' : 's'} behind</WarnPill>
-                        )}
-                    </div>
                     {actions && <div className="dashboard-actions">{actions}</div>}
                 </div>
-
             </section>
 
-            {missing.length > 0 && (
-                <Note>
-                    {missing.join(', ')} data {missing.length === 1 ? 'is' : 'are'} not uploaded, so some numbers cannot be shown.
-                </Note>
-            )}
-
-            {season?.received && (
+            {(receiptDays.length > 0 || showYard) && (
                 <section className="dashboard-metrics" aria-label="Season metrics">
-                <SeasonMetric
-                    icon={Truck}
-                    tone="plant"
-                    label="Cane received"
-                    value={qtl(season.received.total)}
-                    sub={`${season.received.wholeSeason ? 'This season, ' : ''}${day(season.received.coveredFrom)} – ${day(files.lastPurchase)}`}
-                    info={<>
-                        <p>All cane purchased from {day(season.received.coveredFrom)} to {day(files.lastPurchase)}, gate and centres, from the purchase file.</p>
-                        {!season.received.wholeSeason && <p>The season started on {day(season.start)}, but the purchase file starts on {day(season.received.coveredFrom)}.</p>}
-                        <TipRows>
-                            <TipRow label="Days" value={season.received.days} />
-                            <TipRow label="Average per day" value={qtl(season.received.avg)} />
-                        </TipRows>
-                    </>}
-                />
-                {/* The yard only counts when it is this morning's. An older
-                    balance is not today's yard, so it is not shown. */}
-                {yardNow && (
-                    <SeasonMetric
-                        icon={Warehouse}
-                        tone="navy"
-                        label="In yard"
-                        value={qtl(yardNow.gate + yardNow.centre)}
-                        sub={`${day(yardNow.date)} · gate ${qtl(yardNow.gate)} · centres ${qtl(yardNow.centre)}`}
-                        info={<>
-                            <p>Cane lying in the yard on {day(yardNow.date)}, from the yard balance file.</p>
-                            <TipRows>
-                                <TipRow label="Gate" value={qtl(yardNow.gate)} />
-                                <TipRow label="Centres" value={qtl(yardNow.centre)} />
-                                <TipRow label="Total" value={`${qtl(yardNow.gate + yardNow.centre)} qtl`} total />
-                            </TipRows>
-                        </>}
-                    />
-                )}
+                    {receiptDays.length > 0 && (
+                        <SeasonMetric icon={Truck} tone="plant" label="Cane received" value={receiptTotal}
+                            sub={`${day(receiptDays[0].iso)} – ${day(receiptDays[receiptDays.length - 1].iso)}`} />
+                    )}
+                    {showYard && (
+                        <SeasonMetric icon={Warehouse} tone="navy" label="In yard" value={yardGate + yardCentre}
+                            sub={`${day(today)} · Gate ${qtl(yardGate)} · Centres ${qtl(yardCentre)}`} />
+                    )}
                 </section>
             )}
 
-            {/* ── Latest indent and accuracy ── */}
-            <div className="dashboard-analysis">
-                <section className={`${PANEL} dashboard-indent min-w-0 p-5 sm:p-6 flex flex-col`}>
-                    <PanelHead
-                        icon={ClipboardCheck}
-                        tone="navy"
-                        title={latest?.windDown ? 'Approved Wind-Down Indent' : 'Model Predicted Indent'}
-                        sub={latest && run ? (
-                            // The link sits on this line, not beside the title,
-                            // so the title keeps the whole width of the card.
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                                <span>For <span className="font-semibold text-slate-700">{day(latest.forIso)}</span></span>
-                                <button onClick={() => onViewRun(run.id)} className={LINK}>
-                                    Centre-wise <ArrowRight size={15} aria-hidden="true" />
-                                </button>
-                            </div>
-                        ) : 'Latest calculation'}
-                        info={latest ? <>
-                            <p>{latest.windDown ? 'The plant’s approved wind-down plan' : 'The model recommendation'} for cane wanted on {day(latest.forIso)}.</p>
-                            <TipRows>
-                                <TipRow label="Gate" value={qtl(latest.gate)} />
-                                <TipRow label="Centres" value={qtl(latest.centres)} />
-                                <TipRow label="Total" value={`${qtl(latest.total)} qtl`} total />
-                            </TipRows>
-                            {!latest.windDown && <p>Each centre’s requirement is divided by its estimated delivery rate.</p>}
-                            {latest.expected !== null && (
-                                <p>The app expects {pct((latest.expected / latest.total) * 100)} of this indent to arrive: {qtl(latest.expected)} qtl.</p>
-                            )}
-                            <p>The plant team runs the calculation each morning; this is the newest one.</p>
-                        </> : <p>The indent the app works out each morning, for cane wanted three days later.</p>}
-                    />
-
-                    <div className="mt-4">
-                        {!run ? (
-                            <div className="space-y-3">
-                                <Muted>No calculation yet.</Muted>
-                                {canCalculate && (
-                                    <button onClick={onGoToCalculator}
-                                        className="px-4 py-2 rounded-lg bg-[#003580] text-white text-sm font-semibold hover:bg-[#002a66]">
-                                        Go to Calculator
-                                    </button>
-                                )}
-                            </div>
-                        ) : runLoading ? (
-                            timedOut
-                                ? <Muted>Could not load the latest calculation. Reload the page to try again.</Muted>
-                                : <Loading />
-                        ) : !latest ? (
-                            <Muted>The latest calculation has no date, so it cannot be shown.</Muted>
-                        ) : <>
-                            <div className="dashboard-indent-value">
-                                {qtl(latest.total)}<span className="dashboard-unit">qtl</span>
-                            </div>
-                            <div className="mt-3">
-                                {runOld || filesAfterRun ? (
-                                    <span className="inline-flex flex-wrap items-center gap-1.5">
-                                        <WarnPill>{runOld ? `Calculated ${day(latest.runIso)}, not updated since` : 'Newer data uploaded after this calculation'}</WarnPill>
-                                        <InfoTip title="Calculation date">
-                                            <TipRows>
-                                                <TipRow label="Calculated" value={when(run.timestamp)} />
-                                                {newestUpload > 0 && <TipRow label="Data last uploaded" value={when(newestUpload)} />}
-                                            </TipRows>
-                                            {runOld && <p>No calculation has been made since {day(latest.runIso)}, so there is no indent for a later day yet.</p>}
-                                            {filesAfterRun && <p>Data uploaded after the calculation is not included in these numbers.</p>}
-                                        </InfoTip>
-                                    </span>
-                                ) : (
-                                    <span className="text-sm text-slate-500">
-                                        Calculated today, {new Date(run.timestamp).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
-                                    </span>
-                                )}
-                            </div>
-                            <div className="mt-4 grid grid-cols-2 gap-3">
-                                <MiniBox
-                                    label="Gate"
-                                    value={qtl(latest.gate)}
-                                    info={<p>Indent for cane brought straight to the mill gate.</p>}
-                                />
-                                <MiniBox
-                                    label="Centres"
-                                    value={qtl(latest.centres)}
-                                    info={<p>Indent for the purchase centres: {latest.centresIndented} centre{latest.centresIndented === 1 ? '' : 's'} get an indent.</p>}
-                                />
-                            </div>
-                            <div className="pt-3">
-                                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-                                    <span className="flex items-center gap-1.5 text-sm font-medium text-slate-600">
-                                        Required for {day(latest.forIso)}
-                                        <InfoTip title="Required">
-                                            <p>Cane the mill needs on {day(latest.forIso)}.</p>
-                                            {latest.target > 0 && <TipRows>
-                                                <TipRow label="Crushing target" value={qtl(latest.target)} />
-                                                <TipRow label="Yard adjustment" value={signedQtl(latest.required - latest.target)} />
-                                                <TipRow label="Required" value={`${qtl(latest.required)} qtl`} total />
-                                            </TipRows>}
-                                            {latest.target > 0 && latest.capacity !== 100 && (
-                                                <p>Crushing target = daily requirement {qtl(latest.dailyRequirement)} × plant running at {latest.capacity}%.</p>
-                                            )}
-                                            <p>Yard adjustment = standard stock − cane in the yard. Gate: {qtl(latest.stock.gateStd)} − {qtl(latest.stock.gateNow)}. Centres: {qtl(latest.stock.centreStd)} − {qtl(latest.stock.centreNow)}.</p>
-                                        </InfoTip>
-                                    </span>
-                                    <span className="text-lg font-bold tabular-nums whitespace-nowrap text-slate-900">
-                                        {qtl(latest.required)}<span className="ml-1 text-xs font-medium text-slate-500">qtl</span>
-                                    </span>
-                                </div>
-                                {files.indentByDay.has(latest.forIso) && (
-                                    <div className="mt-1.5 flex items-baseline justify-between gap-3 text-sm text-slate-600">
-                                        <span>Plant team indent</span>
-                                        <span className="whitespace-nowrap tabular-nums font-semibold text-slate-900">
-                                            {qtl(files.indentByDay.get(latest.forIso)!)}<span className="ml-1 text-xs font-medium text-slate-500">qtl</span>
-                                        </span>
-                                    </div>
-                                )}
-                            </div>
-                        </>}
-                    </div>
-                    {runOld && ((purchaseBehind !== null && purchaseBehind > 0) || files.yard?.date !== todayIso) && (
-                        <p className="mt-3 text-xs leading-normal text-slate-600">
-                            The {day(todayIso)} calculation needs receipts through {day(yesterdayIso)} and the {day(todayIso)} yard balances.
-                        </p>
-                    )}
-                    <div className="dashboard-inset dashboard-closed mt-4 p-3.5">
-                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                            <h3 className="text-sm font-bold text-slate-900">
-                                <Tipped text="Last closed delivery" info={<>
-                                    <p>The latest delivery date with three full days of purchase coverage after it.</p>
-                                    <p>Model-predicted arrival is what the app expected from its own indent before seeing receipts. A recalculated value comes from a historical replay.</p>
-                                    <p>Plant team indent is the quantity the plant team ordered.</p>
-                                </>} />
-                            </h3>
-                            {closedDate && <span className="dashboard-closed-date">{day(closedDate)}</span>}
-                        </div>
-                        {closedDate ? (
-                            <dl className="dashboard-closed-values">
-                                {closedValues.map(({ label, value }) => (
+            {scoreError ? <p className="dashboard-empty" role="alert">Could not load the Dashboard.</p>
+                : !score ? <p className="dashboard-empty" role="status">Loading…</p>
+                : !latest || !totals ? <p className="dashboard-empty">No complete deliveries yet.</p>
+                : <>
+                    <div className="dashboard-analysis">
+                        <section className="dashboard-panel dashboard-indent min-w-0 p-5 sm:p-6">
+                            <PanelHead icon={ClipboardCheck} tone="navy" title="Last closed delivery" sub={day(latest.deliveryDate)} />
+                            <dl className="dashboard-closed-values mt-4">
+                                {[
+                                    ['Requirement', latest.requirement],
+                                    ['Plant Indent', latest.ordered],
+                                    ['Model Indent', latest.appOrdered],
+                                    ['Receipt', latest.arrived],
+                                    ['Model Receipt (Expected)', latest.appArrived],
+                                ].map(([label, value]) => (
                                     <div key={label}>
                                         <dt>{label}</dt>
-                                        <dd>{value === null ? 'Unavailable' : <>{qtl(value)} <span>qtl</span></>}</dd>
+                                        <dd>{qtl(Number(value))} <span>qtl</span></dd>
                                     </div>
                                 ))}
                             </dl>
-                        ) : <p className="mt-2 text-sm text-slate-600">No closed deliveries in the purchase file yet.</p>}
-                    </div>
-                </section>
+                        </section>
 
-                <section className={`${PANEL} min-w-0 p-5 sm:p-6 flex flex-col`}>
-                    <PanelHead
-                        icon={Target}
-                        tone="slate"
-                        title="Season accuracy"
-                        sub={periodLine}
-                        info={<>
-                            <p>Compares the model and plant on closed days and centres with enough data to calculate both results. Coverage appears alongside partially compared days.</p>
-                        </>}
-                    />
-                    <div className="mt-5 flex-1 flex flex-col">
-                        {scoreError ? (
-                            <Muted>Could not load. Open the full scorecard to try again.</Muted>
-                        ) : !score ? (
-                            <Loading />
-                        ) : !o || scoredDays === 0 ? (
-                            <Muted>No comparable delivery days yet.</Muted>
-                        ) : (() => {
-                            const plantAcc = fulfilmentPct(o.plantAbsError, o.requirement);
-                            const appAcc = fulfilmentPct(o.appAbsError, o.requirement);
-                            return <>
-                                <div className="dashboard-stats flex-1">
-                                    {plantAcc !== null && (
-                                        <Tile
-                                            icon={Factory}
-                                            tone="plant"
-                                            label="Plant Indent accuracy"
-                                            value={pct(plantAcc)}
-                                            sub={direction(biasPct(o.plantBias, o.requirement))}
-                                            info={<>
-                                                <p>How close the cane that actually arrived came to the Required cane, over {scoredDays} comparable days.</p>
-                                                <TipRows>
-                                                    <TipRow label="Required" value={qtl(o.requirement)} />
-                                                    <TipRow label="Actual Receipt" value={qtl(o.arrived)} />
-                                                    <TipRow label="Daily misses added up" value={qtl(o.plantAbsError)} />
-                                                </TipRows>
-                                                <p>Each day's shortfall or excess counts as a miss. Accuracy = 100% − {qtl(o.plantAbsError)} ÷ {qtl(o.requirement)} = {pct(plantAcc)}.</p>
-                                            </>}
-                                        />
-                                    )}
-                                    {appAcc !== null && (
-                                        <Tile
-                                            icon={BrainCircuit}
-                                            tone="ml"
-                                            label="Model Predicted accuracy"
-                                            value={pct(appAcc)}
-                                            sub={direction(biasPct(o.appBias, o.requirement))}
-                                            info={<>
-                                                <p>The same measure if the plant team had indented the Model Predicted figure.</p>
-                                                <TipRows>
-                                                    <TipRow label="Required" value={qtl(o.requirement)} />
-                                                    <TipRow label="Model Receipt (Expected)" value={qtl(o.appArrived)} />
-                                                    <TipRow label="Daily misses added up" value={qtl(o.appAbsError)} />
-                                                </TipRows>
-                                                <p>Model Arrival = Model Predicted Indent × the share of the Plant Indent that arrived, centre by centre, each day.</p>
-                                                <p>Accuracy = 100% − {qtl(o.appAbsError)} ÷ {qtl(o.requirement)} = {pct(appAcc)}.</p>
-                                            </>}
-                                        />
-                                    )}
-                                </div>
-                                <div className="dashboard-inset mt-4 px-4 py-3">
-                                    <h3 className="mb-2.5 text-xs font-semibold text-slate-700">Totals for {scoredDays} comparable day{scoredDays === 1 ? '' : 's'} · qtl</h3>
-                                    <dl className="dashboard-totals">
-                                        {[
-                                            ['Requirement', o.requirement],
-                                            ['Plant Indent', o.ordered],
-                                            ['Model Indent', o.appOrdered],
-                                            ['Receipt', o.arrived],
-                                            ['Model Receipt (Expected)', o.appArrived],
-                                        ].map(([label, value]) => (
-                                            <div className="flex min-w-0 flex-col" key={label}>
-                                                <dt className="text-xs font-medium text-slate-600">{label}</dt>
-                                                <dd className="mt-auto pt-1 font-bold tabular-nums text-slate-900">{qtl(Number(value))}</dd>
-                                            </div>
-                                        ))}
-                                    </dl>
-                                </div>
-                            </>;
-                        })()}
-                    </div>
-                </section>
-            </div>
-
-            {/* ── Charts ── */}
-            <div className="dashboard-charts">
-                <section className={`${PANEL} min-w-0 p-5 sm:p-6`}>
-                    <PanelHead
-                        icon={ChartColumn}
-                        tone="blue"
-                        title="Cane received per day"
-                        sub={receivedDays.length ? `${day(receivedDays[0].iso)} – ${day(receivedDays[receivedDays.length - 1].iso)}` : undefined}
-                        info={<>
-                            <p>Cane purchased each day, gate and centres, from the purchase file.</p>
-                            {latest && latest.target > 0 && <p>The dashed line is the crushing target, {qtl(latest.target)} qtl a day, from the latest calculation.</p>}
-                            <p>Point at a day to see its numbers.</p>
-                        </>}
-                    />
-                    {receivedDays.length === 0 ? (
-                        <div className="mt-4"><Muted>{purchaseData?.data?.length ? 'The purchase file has no cane for this season yet.' : 'The purchase file is not uploaded.'}</Muted></div>
-                    ) : <>
-                        <div className="dashboard-legend">
-                            <span className="inline-flex items-center gap-1.5"><BoxKey color={SERIES.received} />Cane received</span>
-                            {latest && latest.target > 0 && (
-                                <span className="inline-flex items-center gap-1.5"><LineKey color="#334155" dashed />Crushing target, {qtl(latest.target)}</span>
-                            )}
-                        </div>
-                        <ReceivedChart days={receivedDays} target={latest && latest.target > 0 ? latest.target : null} qtl={qtl} dayLabel={day} />
-                    </>}
-                </section>
-
-                <section className={`${PANEL} min-w-0 p-5 sm:p-6`}>
-                    <PanelHead
-                        icon={ChartLine}
-                        tone="slate"
-                        title="Error % each day"
-                        sub="Above 0: more cane than required. Below 0: less."
-                        info={<>
-                            <p>For each delivery day, how far the cane that arrived was from the Required cane.</p>
-                            <p>Plant Indent Error % = (Actual Receipt − Required) ÷ Required.</p>
-                            <p>Model Error % = (Model Arrival − Required) ÷ Required.</p>
-                            <p>Same days as the accuracy figures. Point at a day to see its numbers.</p>
-                        </>}
-                    />
-                    {scoreError ? (
-                        <div className="mt-4"><Muted>Could not load. Open the full scorecard to try again.</Muted></div>
-                    ) : !score ? (
-                        <div className="mt-4"><Loading /></div>
-                    ) : diffDays.length === 0 ? (
-                        <div className="mt-4"><Muted>No complete days yet.</Muted></div>
-                    ) : <>
-                        <div className="dashboard-legend">
-                            <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.plant} />Plant Indent Error %</span>
-                            <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.ml} dashed />Model Error %</span>
-                        </div>
-                        <DifferenceChart days={diffDays} qtl={qtl} dayLabel={day} />
-                    </>}
-                </section>
-            </div>
-
-            <section className={`${PANEL} min-w-0 p-5 sm:p-6`}>
-                <PanelHead
-                    icon={CalendarDays}
-                    tone="slate"
-                    title="Closed deliveries"
-                    sub={scoreStart && closedDeliveries.length ? `${day(scoreStart)} – ${day(closedDeliveries[0].deliveryDate)} · qtl` : 'Season history · qtl'}
-                    right={
-                        <button onClick={onOpenScorecard} className={LINK}>
-                            Full scorecard <ArrowRight size={15} aria-hidden="true" />
-                        </button>
-                    }
-                />
-                <div className="mt-4">
-                    {scoreError ? (
-                        <Muted>Could not load. Open the full scorecard to try again.</Muted>
-                    ) : !score ? (
-                        <Loading />
-                    ) : closedDeliveries.length === 0 ? (
-                        <Muted>No closed deliveries yet.</Muted>
-                    ) : (
-                        <DeliveryHistoryTable rows={closedDeliveries} label="Closed delivery history" />
-                    )}
-                </div>
-            </section>
-
-            {lifecycle && lifecycle.rows.length > 0 && (
-                <section className={`${PANEL} min-w-0 p-5 sm:p-6`}>
-                    <PanelHead
-                        icon={Clock}
-                        tone="slate"
-                        title="Open deliveries"
-                        sub={`Indents whose cane is still arriving, D1 to D4 · receipts up to ${day(lifecycle.last)}`}
-                        info={<>
-                            <p>An indent's cane comes in over four days: D1 on the delivery date, D2 the day after, then D3, then D4 and later.</p>
-                            <p>Days that are in the purchase file show the cane that arrived. Later days show the cane expected.</p>
-                            <p>The closed deliveries table shows each indent after its four-day receipt window.</p>
-                        </>}
-                        right={
-                            <div className="flex items-center gap-4 text-xs text-slate-600 pt-1">
-                                <span className="inline-flex items-center gap-1.5">
-                                    <span aria-hidden="true" className="w-2.5 h-2.5 rounded-sm bg-blue-600" />Arrived
-                                </span>
-                                <span className="inline-flex items-center gap-1.5">
-                                    <span aria-hidden="true" className="w-2.5 h-2.5 rounded-sm bg-orange-400" />Expected
-                                    <InfoTip title="Expected">
-                                        <p>Cane still to come, for days not yet in the purchase file.</p>
-                                        {lifecycle.pattern && <>
-                                            <p>Indent × the share of an indent that came on that day, over the last 7 indents whose cane has fully arrived ({day(lifecycle.patternFrom)} – {day(lifecycle.patternTo)}):</p>
-                                            <TipRows>
-                                                {D_COLS.map((c, i) => <TipRow key={c.head} label={c.head} value={pct(lifecycle.pattern![i] * 100)} />)}
-                                                <TipRow label="All four days" value={pct(lifecycle.pattern.reduce((s, v) => s + v, 0) * 100)} total />
-                                            </TipRows>
-                                            {!pad && <p>These shares are based on the slips in the indent file.</p>}
-                                        </>}
-                                        {lifecycle.model && latest?.expected != null && (
-                                            <p>Model Predicted row: the arrival the model expects, {qtl(latest.expected)} qtl, spread over the four days the same way.</p>
-                                        )}
-                                    </InfoTip>
-                                </span>
+                        <section className="dashboard-panel min-w-0 p-5 sm:p-6">
+                            <PanelHead icon={Target} tone="slate" title="Season accuracy"
+                                sub={`${day(from)} – ${day(latest.deliveryDate)} · ${totals.days} days`} />
+                            <div className="dashboard-stats mt-4">
+                                {plantAccuracy !== null && <AccuracyTile icon={Factory} tone="plant" label="Plant Indent" value={plantAccuracy} />}
+                                {modelAccuracy !== null && <AccuracyTile icon={BrainCircuit} tone="model" label="Model Indent" value={modelAccuracy} />}
                             </div>
-                        }
-                    />
-                    <div className="dashboard-table-scroll max-h-96 mt-4" role="region" aria-label="Open delivery schedule" tabIndex={0}>
-                        <table className="dashboard-table w-full text-sm">
-                            <thead>
-                                <tr className="text-xs font-semibold text-slate-600">
-                                    <th className="px-3 py-2.5 text-left whitespace-nowrap bg-slate-50 rounded-l-lg">
-                                        <span className="inline-flex items-center gap-1">
-                                            Status
-                                            <InfoTip title="Status">
-                                                <p>Partially open: some of its days are in the purchase file; the rest are expected.</p>
-                                                <p>Fully open: none of its days are in the purchase file yet.</p>
-                                                <p>Model Predicted: the model's indent for the next day, not placed yet.</p>
-                                            </InfoTip>
-                                        </span>
-                                    </th>
-                                    <th className="px-3 py-2.5 text-left whitespace-nowrap bg-slate-50">
-                                        <span className="inline-flex items-center gap-1">
-                                            Issue Date
-                                            <InfoTip title="Issue Date"><p>The day the indent was placed, {lifecycle.lag} days before the delivery date.</p></InfoTip>
-                                        </span>
-                                    </th>
-                                    <th className="px-3 py-2.5 text-left whitespace-nowrap bg-slate-50">
-                                        <span className="inline-flex items-center gap-1">
-                                            Delivery Date
-                                            <InfoTip title="Delivery Date"><p>The day the cane is wanted. It is the Indent Date in the indent and purchase files.</p></InfoTip>
-                                        </span>
-                                    </th>
-                                    <th className="px-3 py-2.5 text-right whitespace-nowrap bg-slate-50">
-                                        <span className="inline-flex items-center gap-1 justify-end">
-                                            Indent Qty
-                                            <InfoTip title="Indent Qty">
-                                                <p>{pad ? "The plant team's decided indent for that day, from the Daily Indent Pad." : 'Slips issued for that day, from the indent file.'}</p>
-                                                {lifecycle.model && <p>For the Model Predicted row: the Model Predicted Indent.</p>}
-                                            </InfoTip>
-                                        </span>
-                                    </th>
-                                    <th className="px-3 py-2.5 text-right whitespace-nowrap bg-slate-50">
-                                        <span className="inline-flex items-center gap-1 justify-end">
-                                            Actual Receipt
-                                            <InfoTip title="Actual Receipt"><p>Cane that has arrived against the indent so far: its days that are in the purchase file, up to {day(lifecycle.last)}.</p></InfoTip>
-                                        </span>
-                                    </th>
-                                    <th className="px-3 py-2.5 text-right whitespace-nowrap bg-slate-50">
-                                        <span className="inline-flex items-center gap-1 justify-end">
-                                            Projected Receipt
-                                            <InfoTip title="Projected Receipt"><p>Cane received so far plus the remaining expected arrivals. The projection uses the recent delivery pattern.</p></InfoTip>
-                                        </span>
-                                    </th>
-                                    {D_COLS.map((c, i) => (
-                                        <th key={c.head} className={`px-3 py-2.5 text-center whitespace-nowrap bg-slate-50 ${i === D_COLS.length - 1 ? 'rounded-r-lg' : ''}`}>
-                                            <span className="inline-flex items-center gap-1 justify-center">
-                                                {c.head}
-                                                <InfoTip title={c.head}><p>{c.info}</p></InfoTip>
-                                            </span>
-                                        </th>
+                            <div className="dashboard-inset mt-4 px-4 py-3">
+                                <h3 className="mb-2.5 text-xs font-semibold text-slate-700">Season totals · qtl</h3>
+                                <dl className="dashboard-totals">
+                                    {[
+                                        ['Requirement', totals.requirement],
+                                        ['Plant Indent', totals.ordered],
+                                        ['Model Indent', totals.appOrdered],
+                                        ['Receipt', totals.arrived],
+                                        ['Model Receipt (Expected)', totals.appArrived],
+                                    ].map(([label, value]) => (
+                                        <div className="flex min-w-0 flex-col" key={label}>
+                                            <dt className="text-xs font-medium text-slate-600">{label}</dt>
+                                            <dd className="mt-auto pt-1 font-bold tabular-nums text-slate-900">{qtl(Number(value))}</dd>
+                                        </div>
                                     ))}
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                                {lifecycle.rows.map(r => (
-                                    <tr key={`${r.iso}-${r.status}`} className={r.status === 'model' ? 'dashboard-model-row' : undefined}>
-                                        <td className="px-3 py-2.5 whitespace-nowrap">
-                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${LIFE_STATUS[r.status].className}`}>
-                                                {LIFE_STATUS[r.status].label}
-                                            </span>
-                                        </td>
-                                        <td className="px-3 py-2.5 whitespace-nowrap text-slate-500">{day(r.issue)}</td>
-                                        <td className="px-3 py-2.5 whitespace-nowrap font-semibold text-slate-800">{day(r.iso)}</td>
-                                        <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap font-semibold text-slate-800">
-                                            {r.indent > 0 ? qtl(r.indent) : <span className="font-normal text-slate-400">Not in file</span>}
-                                        </td>
-                                        <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
-                                            {r.received === null
-                                                ? <span className="italic text-slate-400">Pending</span>
-                                                : r.status === 'fully' && r.received === 0
-                                                    ? <span className="text-slate-400">Not yet</span>
-                                                    : <span className="font-bold text-blue-700">{qtl(r.received)}</span>}
-                                        </td>
-                                        <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap text-amber-800 font-semibold">
-                                            {r.cells.every(c => c.qty !== null)
-                                                ? qtl((r.received ?? 0) + r.cells.reduce((sum, c) => sum + (c.kind === 'expected' ? c.qty ?? 0 : 0), 0))
-                                                : '—'}
-                                        </td>
-                                        {r.cells.map((c, i) => (
-                                            <td key={i} className={`px-3 py-2.5 text-center tabular-nums whitespace-nowrap ${LIFE_CELL[c.kind]}`}>
-                                                {c.qty === null ? '–' : qtl(c.qty)}
-                                            </td>
-                                        ))}
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
+                                </dl>
+                            </div>
+                        </section>
                     </div>
-                </section>
-            )}
+
+                    <div className="dashboard-charts">
+                        {receiptDays.length > 0 && (
+                            <section className="dashboard-panel min-w-0 p-5 sm:p-6">
+                                <PanelHead icon={ChartColumn} tone="blue" title="Cane received per day" />
+                                <div className="mt-4">
+                                    <ReceivedChart days={receiptDays} target={null} qtl={qtl} dayLabel={day} />
+                                </div>
+                            </section>
+                        )}
+                        <section className="dashboard-panel min-w-0 p-5 sm:p-6">
+                            <PanelHead icon={ChartLine} tone="slate" title="Daily variance" />
+                            <div className="dashboard-legend">
+                                <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.plant} />Plant Indent</span>
+                                <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.ml} dashed />Model Indent</span>
+                            </div>
+                            <DifferenceChart days={differences} qtl={qtl} dayLabel={day} />
+                        </section>
+                    </div>
+
+                    <section className="dashboard-panel min-w-0 p-5 sm:p-6">
+                        <PanelHead icon={CalendarDays} tone="slate" title="Closed deliveries"
+                            sub={`Through ${day(latest.deliveryDate)} · qtl`}
+                            right={<button onClick={onOpenScorecard} className="dashboard-link">
+                                Full scorecard <ArrowRight size={15} aria-hidden="true" />
+                            </button>} />
+                        <div className="mt-4">
+                            <DeliveryHistoryTable rows={completed} label="Closed delivery history" />
+                        </div>
+                    </section>
+                </>}
         </div>
     );
 };

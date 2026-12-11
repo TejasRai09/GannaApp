@@ -1,46 +1,16 @@
-/**
- * Variance and scorecard.
- *
- * One question: whose indent would have met the requirement more closely?
- *
- * The requirement is an INPUT — the plant team says how much cane the mill
- * needs, and the app turns that into an order by dividing by the yield it
- * predicts. The plant team places their own order from their own judgement.
- * The next day's files say what they actually ordered and what actually came.
- *
- *   R = requirement      what was needed
- *   A = app indent       what the app said to order
- *   P = actual indent    what the plant team actually ordered
- *   V = actual arrival   what turned up
- *
- *   observed yield  y = V / P
- *   plant result        V        miss = V - R
- *   app result          A * y    miss = A * y - R
- *
- * Both use the SAME observed yield, so the day's weather, roads and labour are
- * baked into y and cancel out. What is left is the ordering decision, which is
- * the only thing either side controls.
- *
- * The day is the unit of judgement, not the centre: the mill needs a total
- * tonnage, and splitting it between centres is the app's own choice. Grading
- * the plant team against an allocation they never agreed to would not be fair,
- * so the per-centre table is diagnostic only and says so.
- */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    AlertTriangle, ArrowLeft, BrainCircuit, CalendarDays, ChartLine, Download,
+    ArrowLeft, BrainCircuit, CalendarDays, ChartLine, Download,
     Factory, MapPin, RefreshCcw, Target, type LucideIcon,
 } from 'lucide-react';
 import { DifferenceChart, LineKey, SERIES, type DifferenceDay } from '../components/DashboardCharts';
-import { InfoTip } from '../components/InfoTip';
-import { DELIVERY_COLUMNS, DeliveryCells, DeliveryHead, DeliveryHistoryTable, OpenDeliveryList, deliverySheetRow } from '../components/DeliveryHistoryTable';
-import type { DeliveryFigures } from '../../src/domain/scorecardHistory';
+import { DELIVERY_COLUMNS, DeliveryCells, DeliveryHead, DeliveryHistoryTable, deliverySheetRow } from '../components/DeliveryHistoryTable';
+import { hasCompleteComparison, type DeliveryFigures } from '../../src/domain/scorecardHistory';
 import { Header } from '../components/common/Header';
 import { useAuth } from '../context/AuthContext';
 import { addDays, formatDateGB } from '../services/dateUtils';
-import { parseBusinessDay, recordField } from '../../src/domain/operatingData';
 import {
-    getScorecard, getScorecardRows, fulfilmentPct, biasPct, toIsoDate,
+    getScorecard, getScorecardRows, fulfilmentPct, toIsoDate,
     type Scorecard, type ScorecardRow,
 } from '../services/feedbackService';
 import { downloadXlsx, type XlsxColumn } from '../services/xlsxWriter';
@@ -50,13 +20,9 @@ import './variance.css';
 
 interface Props {
     seasonStart: string | null;
-    indentRows?: object[];
     onNavigate: (p: Page) => void;
     onLogout: () => void;
 }
-
-/** Enough days for a comparison to mean anything. Below this, no winner is named. */
-const MIN_DAYS = 10;
 
 const fmt = (v: number | null | undefined, dp = 0) =>
     v === null || v === undefined || !Number.isFinite(v)
@@ -100,38 +66,19 @@ const centreSheetRow = (f: CentreFigures) => [
     f.code, f.name, f.isGate ? 'Gate' : 'Centre', ...deliverySheetRow(centreDelivery(f)),
 ];
 
-/**
- * Which way the miss went. Short and over cost the mill very different things —
- * a short day stops the crush, a long day piles cane in the yard to spoil — so
- * the direction is named rather than folded into an absolute number.
- */
-const Direction: React.FC<{ pct: number | null }> = ({ pct }) => {
-    if (pct === null) return null;
-    const v = Math.abs(pct).toFixed(1);
-    if (v === '0.0') return <span className="text-slate-500">overall same as required</span>;
-    return pct > 0
-        ? <span className="text-amber-700">overall {v}% more than required</span>
-        : <span className="text-red-600">overall {v}% less than required</span>;
-};
-
 const AccuracyCard: React.FC<{
-    icon: LucideIcon; tone: 'plant' | 'model'; title: string; detail: string;
-    accuracy: number | null; bias: number | null; wins: number;
-}> = ({ icon: Icon, tone, title, detail, accuracy, bias, wins }) => (
+    icon: LucideIcon; tone: 'plant' | 'model'; title: string; accuracy: number;
+}> = ({ icon: Icon, tone, title, accuracy }) => (
     <div className={`scorecard-accuracy scorecard-accuracy-${tone}`}>
         <div className="scorecard-accuracy-heading">
             <span className="scorecard-accuracy-icon"><Icon size={17} aria-hidden="true" /></span>
-            <h3>{title} <InfoTip title={title}><p>{detail}</p></InfoTip></h3>
+            <h3>{title}</h3>
         </div>
-        <div className="scorecard-accuracy-value">{accuracy === null ? '—' : `${accuracy.toFixed(1)}%`}</div>
-        <div className="scorecard-accuracy-context">
-            {bias !== null && <span><Direction pct={bias} /></span>}
-            <span>{wins} {wins === 1 ? 'day' : 'days'} closer</span>
-        </div>
+        <div className="scorecard-accuracy-value">{accuracy.toFixed(1)}%</div>
     </div>
 );
 
-export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStart, indentRows }) => {
+export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStart }) => {
     const { token } = useAuth();
 
     const [days, setDays] = useState(0);
@@ -144,14 +91,11 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
 
     const { from, to } = useMemo(() => {
         const today = new Date();
-        const upcoming = toIsoDate(addDays(today, 7));
-        const lastDelivery = indentRows?.reduce((latest, row) => {
-            const date = parseBusinessDay(recordField(row, 'Indent Date'));
-            return date && date > latest ? date : latest;
-        }, upcoming) ?? upcoming;
-        return { from: days === 0 && seasonStart ? new Date(seasonStart + 'T12:00:00') : addDays(today, -days),
-            to: new Date(lastDelivery + 'T12:00:00') };
-    }, [days, seasonStart, indentRows]);
+        return {
+            from: days === 0 && seasonStart ? new Date(seasonStart + 'T12:00:00') : addDays(today, -(days || 30)),
+            to: today,
+        };
+    }, [days, seasonStart]);
 
     const load = useCallback(async () => {
         if (!token) return;
@@ -170,7 +114,12 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
 
     useEffect(() => { load(); }, [load]);
 
-    const figures = useMemo(() => rows.map(toFigures), [rows]);
+    const closedDeliveries = useMemo(() => (score?.historyByDay ?? []).filter(hasCompleteComparison), [score]);
+    const through = closedDeliveries[0]?.deliveryDate;
+    const figures = useMemo(() => {
+        const included = new Set(closedDeliveries.map(row => row.deliveryDate));
+        return rows.filter(row => included.has(row.delivery_date)).map(toFigures);
+    }, [rows, closedDeliveries]);
     const centreDates = useMemo(() => [...new Set(figures.map(f => f.date))].sort().reverse(), [figures]);
     // Open on the latest delivery date; keep the choice while it still exists.
     useEffect(() => {
@@ -188,65 +137,38 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
         return [...by.values()].sort((x, y) => y.required - x.required);
     }, [figures, centreDate]);
 
-    const closedDeliveries = useMemo(() => (score?.historyByDay ?? []).filter(row => row.closed), [score]);
-    const openDeliveries = useMemo(() => (score?.historyByDay ?? []).filter(row => !row.closed), [score]);
     const iso = toIsoDate;
     const [downloading, setDownloading] = useState(false);
     // Whole scorecard: centre by date, day totals, and what the columns mean.
     const downloadExcel = useCallback(() => {
-        if (!score) return;
+        if (!through) return;
         setDownloading(true);
         try {
-            downloadXlsx(`Scorecard_${iso(from)}_to_${iso(to)}.xlsx`, [
+            downloadXlsx(`Scorecard_${iso(from)}_to_${through}.xlsx`, [
                 { name: 'Centre wise', columns: CENTRE_COLS, rows: figures.map(centreSheetRow) },
                 { name: 'Day wise', columns: DELIVERY_COLUMNS, rows: closedDeliveries.map(deliverySheetRow) },
-                ...(openDeliveries.length ? [{ name: 'Open deliveries', columns: DELIVERY_COLUMNS, rows: openDeliveries.map(deliverySheetRow) }] : []),
-                { name: 'About', columns: [{ header: 'Item', kind: 'text', width: 22 }, { header: 'Value', kind: 'text', width: 90 }], rows: [
-                    ['Method', 'Published forecasts and historical replays. Comparisons use centres with linked orders and receipts.'],
-                    ['Period', `${iso(from)} to ${iso(to)}. Open delivery dates show the inputs available so far.`],
-                    ['Model Receipt (Expected)', 'Model Indent × observed arrival rate on comparable days. A saved or recalculated forecast is shown on other dates when available.'],
-                ] },
             ]);
         } catch (e: any) {
             setError(e?.message || 'Could not prepare the Excel file');
         } finally {
             setDownloading(false);
         }
-    }, [score, figures, from, to, closedDeliveries, openDeliveries]);
+    }, [figures, from, through, closedDeliveries]);
     // The By centre table as shown: one date, or every date of the period.
     const downloadCentres = useCallback(() => {
         const pick = centreDate === 'all' ? figures : figures.filter(f => f.date === centreDate);
-        const label = centreDate === 'all' ? `${iso(from)}_to_${iso(to)}` : centreDate;
+        const label = centreDate === 'all' ? `${iso(from)}_to_${through}` : centreDate;
         downloadXlsx(`Centres_${label}.xlsx`, [{ name: 'Centre wise', columns: CENTRE_COLS, rows: pick.map(centreSheetRow) }]);
-    }, [figures, centreDate, from, to]);
+    }, [figures, centreDate, from, through]);
 
     const o = score?.overall;
     const appAcc = o ? fulfilmentPct(o.appAbsError, o.requirement) : null;
     const plantAcc = o ? fulfilmentPct(o.plantAbsError, o.requirement) : null;
-    const appBias = o ? biasPct(o.appBias, o.requirement) : null;
-    const plantBias = o ? biasPct(o.plantBias, o.requirement) : null;
-    const scoredDays = o?.days ?? 0;
-    const cov = score?.coverage;
     const dailyVariance = useMemo<DifferenceDay[]>(() =>
-        (score?.byDay ?? [])
-            .filter(d => d.requirement > 0)
-            .map(d => ({
-                iso: String(d.deliveryDate).slice(0, 10),
-                required: d.requirement,
-                arrived: d.arrived,
-                mlArrived: d.appArrived,
-            }))
-            .sort((a, b) => a.iso.localeCompare(b.iso)),
-    [score]);
-
-    const verdict = (() => {
-        if (!o || scoredDays < MIN_DAYS || appAcc === null || plantAcc === null) return null;
-        const gap = appAcc - plantAcc;
-        if (Math.abs(gap) < 1) return { tone: 'slate', text: 'Level so far — neither is consistently closer.' };
-        return gap > 0
-            ? { tone: 'indigo', text: `Had the plant indented the Model Predicted figure, ${gap.toFixed(1)} points more of the requirement would have arrived.` }
-            : { tone: 'emerald', text: `The plant indent brought ${Math.abs(gap).toFixed(1)} points more of the requirement than the Model Predicted Indent would have.` };
-    })();
+        [...closedDeliveries].reverse().map(d => ({
+            iso: d.deliveryDate, required: d.requirement, arrived: d.arrived, mlArrived: d.appArrived,
+        })),
+    [closedDeliveries]);
 
     return (
         <div className="dashboard-page min-h-screen">
@@ -259,12 +181,8 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                         </button>
                         <div className="scorecard-title">
                             <h1 id="scorecard-title">Variance &amp; Scorecard</h1>
-                            <InfoTip title="How the scorecard works" onDark>
-                                <p>Both orders are measured against the mill’s cane requirement. The model indent is scored at the arrival rate observed that day.</p>
-                                <p>History uses available published forecasts and historical replays. Partial comparisons show their coverage alongside the date.</p>
-                            </InfoTip>
                         </div>
-                        <p>Compare plant and model indents against the mill’s cane requirement.</p>
+                        {through && <p>{shortDay(iso(from))} – {shortDay(through)}</p>}
                     </div>
                     <div className="scorecard-actions">
                         <div className="scorecard-period">
@@ -287,7 +205,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                         <button
                             type="button"
                             onClick={downloadExcel}
-                            disabled={!score || downloading}
+                            disabled={!through || downloading}
                             className="dashboard-action dashboard-action-primary disabled:opacity-50"
                         >
                             <Download size={15} aria-hidden="true" /> {downloading ? 'Preparing…' : 'Download Excel'}
@@ -301,88 +219,47 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                     </div>
                 )}
 
-                <div className="scorecard-overview" aria-busy={loading}>
-                    <section className="dashboard-panel scorecard-panel" aria-labelledby="scorecard-accuracy">
-                        <div className="scorecard-panel-head">
-                            <span className="scorecard-panel-icon"><Target size={18} aria-hidden="true" /></span>
-                            <div>
+                {!error && !through && (
+                    <p className="dashboard-empty" role="status">{loading ? 'Loading…' : 'No complete deliveries in this period.'}</p>
+                )}
+
+                {through && <>
+                    <div className="scorecard-overview" aria-busy={loading}>
+                        <section className="dashboard-panel scorecard-panel" aria-labelledby="scorecard-accuracy">
+                            <div className="scorecard-panel-head">
+                                <span className="scorecard-panel-icon"><Target size={18} aria-hidden="true" /></span>
                                 <h2 id="scorecard-accuracy" className="dashboard-panel-title">Indent accuracy</h2>
-                                <p>{seasonStart && days === 0 ? `Season from ${shortDay(seasonStart)} · ` : ''}{scoredDays} comparable days</p>
                             </div>
-                        </div>
+                            <div className="scorecard-accuracy-grid">
+                                {plantAcc !== null && <AccuracyCard icon={Factory} tone="plant" title="Plant Indent" accuracy={plantAcc} />}
+                                {appAcc !== null && <AccuracyCard icon={BrainCircuit} tone="model" title="Model Indent" accuracy={appAcc} />}
+                            </div>
+                        </section>
 
-                        <div className="scorecard-accuracy-grid">
-                            <AccuracyCard
-                                icon={Factory} tone="plant" title="Plant Indent accuracy"
-                                detail="Accuracy of the cane actually received against the plant indent, measured against the mill’s requirement."
-                                accuracy={plantAcc} bias={plantBias} wins={o?.plantWins ?? 0}
-                            />
-                            <AccuracyCard
-                                icon={BrainCircuit} tone="model" title="Model Predicted accuracy"
-                                detail="Accuracy the model indent would have achieved at each centre’s actual arrival rate."
-                                accuracy={appAcc} bias={appBias} wins={o?.appWins ?? 0}
-                            />
-                        </div>
-
-                        {verdict && (
-                            <div className={`scorecard-message scorecard-result scorecard-result-${verdict.tone}`}>
-                                {verdict.text}
-                            </div>
-                        )}
-                        {score && scoredDays < MIN_DAYS && (
-                            <div className="scorecard-message scorecard-result bg-amber-50 border-amber-200 text-amber-900">
-                                <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-                                <span>{scoredDays === 0
-                                    ? 'No complete delivery days yet. Days appear once their indent and purchase files have been uploaded.'
-                                    : `${scoredDays} comparable day${scoredDays === 1 ? '' : 's'} so far, too few to call a result.`}
-                                </span>
-                            </div>
-                        )}
-                        {cov && Number(cov.days_still_arriving) > 0 && (
-                            <div className="scorecard-coverage">
-                                {cov.days_still_arriving} recent day{Number(cov.days_still_arriving) === 1 ? '' : 's'} still arriving
-                                <InfoTip title="Arrivals in progress"><p>A delivery day enters the comparison after its arrival window closes.</p></InfoTip>
-                            </div>
-                        )}
-                    </section>
-
-                    <section className="dashboard-panel scorecard-panel" aria-labelledby="scorecard-variance">
-                        <div className="scorecard-panel-head">
-                            <span className="scorecard-panel-icon"><ChartLine size={18} aria-hidden="true" /></span>
-                            <div>
+                        <section className="dashboard-panel scorecard-panel" aria-labelledby="scorecard-variance">
+                            <div className="scorecard-panel-head">
+                                <span className="scorecard-panel-icon"><ChartLine size={18} aria-hidden="true" /></span>
                                 <h2 id="scorecard-variance" className="dashboard-panel-title">Daily variance</h2>
-                                <p>Above 0% means more cane arrived than required.</p>
                             </div>
-                        </div>
-                        {dailyVariance.length > 0 ? <>
                             <div className="dashboard-legend">
                                 <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.plant} />Plant Indent</span>
-                                <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.ml} dashed />Model Predicted</span>
+                                <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.ml} dashed />Model Indent</span>
                             </div>
                             <DifferenceChart days={dailyVariance} qtl={fmt} dayLabel={shortDay} />
-                        </> : (
-                            <p className="dashboard-empty mt-4" role="status">
-                                {error ? 'Daily variance could not be loaded.' : score ? 'No daily variance to plot for this period.' : 'Loading daily variance…'}
-                            </p>
-                        )}
-                    </section>
-                </div>
+                        </section>
+                    </div>
 
-                {!!score?.historyByDay?.length && (
                     <section className="dashboard-panel scorecard-panel" aria-labelledby="scorecard-days">
                         <div className="scorecard-panel-head">
                             <span className="scorecard-panel-icon"><CalendarDays size={18} aria-hidden="true" /></span>
                             <div>
                                 <h2 id="scorecard-days" className="dashboard-panel-title">Day by day</h2>
-                                <p>{closedDeliveries.length ? `Closed deliveries through ${shortDay(closedDeliveries[0].deliveryDate)} · qtl` : 'Closed deliveries · qtl'}</p>
+                                <p>Through {shortDay(through)} · qtl</p>
                             </div>
                         </div>
-                        {closedDeliveries.length ? (
-                            <DeliveryHistoryTable rows={closedDeliveries} label="Day by day delivery history" />
-                        ) : <p className="dashboard-empty" role="status">No closed deliveries in this period yet.</p>}
-                        <OpenDeliveryList rows={openDeliveries} />
+                        <DeliveryHistoryTable rows={closedDeliveries} label="Day by day delivery history" />
                     </section>
-                )}
+                </>}
 
                 {/* Per centre, for one delivery date or the whole period */}
                 {figures.length > 0 && (
@@ -392,7 +269,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                                 <span className="scorecard-panel-icon"><MapPin size={18} aria-hidden="true" /></span>
                                 <div>
                                     <h2 id="scorecard-centres" className="dashboard-panel-title">By centre</h2>
-                                    <p>Centre-level arrivals and errors · qtl</p>
+                                    <p>qtl</p>
                                 </div>
                             </div>
                             <div className="scorecard-centre-actions">

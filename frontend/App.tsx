@@ -962,12 +962,8 @@ const AppContent: React.FC = () => {
         return <DashboardPage
             onNavigate={navigate} onLogout={handleLogout} bondingData={bondingData}
             indentData={indentData} purchaseData={purchaseData} yardBalanceData={yardBalanceData}
-            calculationHistory={calculationHistory}
-            infoMessage={info} errorMessage={error} onGoToCalculator={navigateToCalculator} onViewHistoryItem={handleViewHistoryItem}
-            onClearAllData={handleClearAllData}
+            infoMessage={info} errorMessage={error} onGoToCalculator={navigateToCalculator}
             orgSeasonStartDate={plantStartDate || null}
-            deliveryLagDays={orgSettings?.deliveryLagDays}
-            seasonalCrushingCapacity={seasonalCrushingCapacity}
             centerMapping={centerMapping}
             handleFileUpdate={handleFileUpdate}
             handleMappingFileUpload={handleMappingFileUpload}
@@ -992,7 +988,7 @@ const AppContent: React.FC = () => {
             onDelete={handleDeleteHistoryItem} onLogout={handleLogout} />;
     }
     if (page === 'variance') return <VariancePage onNavigate={navigate} onLogout={handleLogout}
-        seasonStart={orgSettings?.seasonStartDate ?? null} indentRows={indentData?.data} />;
+        seasonStart={orgSettings?.seasonStartDate ?? null} />;
     if (page === 'help') return <HelpPage onNavigate={navigate} onLogout={handleLogout} onRaiseTicket={handleRaiseTicket} />;
 
     return (
