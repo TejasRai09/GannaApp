@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { Page, DataType } from '../App';
-import type { StoredData, Bonding, YardBalanceRow } from '../types';
+import type { StoredData, Bonding, CalculationRun, YardBalanceRow } from '../types';
 import { Info, Calculator, History, Database, BarChart3 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { can } from '../services/permissions';
@@ -23,6 +23,8 @@ interface DashboardProps {
     infoMessage: string | null;
     errorMessage?: string | null;
     orgSeasonStartDate?: string | null;
+    latestRun?: CalculationRun;
+    onViewRun: (id: string) => void;
     centerMapping: { [key: string]: string };
     handleFileUpdate: (key: DataType, setter: (data: StoredData<any> | null) => void, file: File) => void;
     handleMappingFileUpload: (file: File) => void;
@@ -108,6 +110,8 @@ export const DashboardPage: React.FC<DashboardProps> = (props) => {
                         purchaseData={purchaseData}
                         yardBalanceData={yardBalanceData}
                         seasonStart={props.orgSeasonStartDate ?? null}
+                        latestRun={props.latestRun}
+                        onViewRun={props.onViewRun}
                         actions={actions}
                         onOpenScorecard={() => onNavigate('variance')}
                     />

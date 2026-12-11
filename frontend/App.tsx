@@ -331,14 +331,15 @@ const AppContent: React.FC = () => {
     // opens a history item. The data was always saved; it was never read back.
     //
     // So fall back to the newest run when nothing is explicitly selected.
-    const displayedRunId = activeCalculationId ?? calculationHistory.find(run => !run.isScenario)?.id ?? null;
+    const latestRun = calculationHistory.find(run => !run.isScenario);
 
     // The dashboard only needs the summary. Ask for the full run only when a
     // calculation has been opened deliberately, because the detailed analysis
     // tabs are the only thing that reads the heavy arrays, and those arrays
     // grow with the season. Cached per id AND per depth, so opening a run that
     // was previously loaded as a summary still fetches the rest.
-    const wantFull = Boolean(activeCalculationId);
+    const wantFull = page === 'calculator' && Boolean(activeCalculationId);
+    const displayedRunId = (wantFull ? activeCalculationId : latestRun?.id) ?? null;
     const fetchKey = displayedRunId ? `${displayedRunId}:${wantFull ? 'full' : 'summary'}` : null;
 
     useEffect(() => {
@@ -962,6 +963,7 @@ const AppContent: React.FC = () => {
             indentData={indentData} purchaseData={purchaseData} yardBalanceData={yardBalanceData}
             infoMessage={info} errorMessage={error} onGoToCalculator={navigateToCalculator}
             orgSeasonStartDate={plantStartDate || null}
+            latestRun={latestRun} onViewRun={handleViewHistoryItem}
             centerMapping={centerMapping}
             handleFileUpdate={handleFileUpdate}
             handleMappingFileUpload={handleMappingFileUpload}

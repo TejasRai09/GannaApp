@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
     ArrowRight, BrainCircuit, CalendarDays, ChartColumn, ChartLine,
-    ClipboardCheck, Factory, Target, Truck, Warehouse, type LucideIcon,
+    ClipboardCheck, ClipboardList, Clock, Factory, Target, Truck, Warehouse, type LucideIcon,
 } from 'lucide-react';
 import { parseBusinessDay, parseQuintals, recordField } from '../../src/domain/operatingData';
-import { hasCompleteComparison } from '../../src/domain/scorecardHistory';
-import type { StoredData, YardBalanceRow } from '../types';
+import { shiftDeliveryDate, summarizeDeliveryReceipts } from '../../src/domain/deliveryReceipts';
+import { hasCompleteComparison, type CompleteDeliveryDay } from '../../src/domain/scorecardHistory';
+import type { CalculationRun, StoredData, YardBalanceRow } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { addDays } from '../services/dateUtils';
 import { fulfilmentPct, getScorecard, toIsoDate, type Scorecard } from '../services/feedbackService';
@@ -17,11 +18,14 @@ interface Props {
     purchaseData: StoredData<any> | null;
     yardBalanceData: StoredData<YardBalanceRow> | null;
     seasonStart: string | null;
+    latestRun?: CalculationRun;
     actions?: React.ReactNode;
+    onViewRun: (id: string) => void;
     onOpenScorecard: () => void;
 }
 
 const qtl = (value: number) => Math.round(value).toLocaleString('en-IN');
+const forecastQtl = (value: number) => value.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const day = (iso: string) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', {
     day: 'numeric', month: 'short', timeZone: 'UTC',
 });
@@ -78,14 +82,133 @@ const AccuracyTile: React.FC<{
     </div>
 );
 
+const DeliveryDate: React.FC<{ date: string }> = ({ date }) => (
+    <time dateTime={date} className="dashboard-closed-date">
+        <CalendarDays size={13} aria-hidden="true" /> {day(date)}
+    </time>
+);
+
+const DeliveryValue: React.FC<{ label: string; value: number; format?: typeof qtl }> = ({ label, value, format = qtl }) => (
+    <div>
+        <dt>{label}</dt>
+        <dd>{format(value)}<span className="dashboard-unit">qtl</span></dd>
+    </div>
+);
+
+const PredictedIndent: React.FC<{ run?: CalculationRun; onViewRun: (id: string) => void }> = ({ run, onViewRun }) => {
+    const inputs = run?.inputs;
+    const placed = parseBusinessDay(inputs?.currentDate);
+    const lag = inputs?.deliveryLagDays ?? 3;
+    const delivery = placed && Number.isInteger(lag) && lag >= 0 ? shiftDeliveryDate(placed, lag) : null;
+    const rows = run?.results.tableData ?? [];
+    const total = rows.length ? rows.reduce((sum, row) => sum + row.indentToRaise, 0) : run?.totalIndent;
+    const gate = rows.filter(row => row.isGate || String(row.centreId) === '1')
+        .reduce((sum, row) => sum + row.indentToRaise, 0);
+    const required = rows.every(row => Number.isFinite(row.mlAdjusted ?? row.adjusted))
+        ? rows.reduce((sum, row) => sum + (row.mlAdjusted ?? row.adjusted), 0)
+        : run?.results.effectiveRequirement;
+    return (
+        <section className="dashboard-panel dashboard-delivery dashboard-forecast p-5 sm:p-6" aria-label="Latest model prediction">
+            <PanelHead icon={ClipboardList} tone="blue" title="Model predicted indent"
+                right={delivery && <DeliveryDate date={delivery} />} />
+            {run && typeof total === 'number' && Number.isFinite(total) ? <>
+                <div className="dashboard-forecast-amount">
+                    <div className="dashboard-indent-value">{forecastQtl(total)}<span className="dashboard-unit">qtl</span></div>
+                    {placed && <span className="dashboard-forecast-save">Saved {day(placed)}</span>}
+                </div>
+                {rows.length > 0 && (
+                    <dl className="dashboard-delivery-meta dashboard-forecast-meta">
+                        <DeliveryValue label="Gate" value={gate} format={forecastQtl} />
+                        <DeliveryValue label="Centres" value={total - gate} format={forecastQtl} />
+                        {Number.isFinite(required) && <DeliveryValue label="Requirement" value={required!} />}
+                    </dl>
+                )}
+                <button className="dashboard-link dashboard-forecast-link" onClick={() => onViewRun(run.id)}>
+                    Centre-wise <ArrowRight size={15} aria-hidden="true" />
+                </button>
+            </> : <p className="mt-4 text-sm text-slate-600">{run ? 'Loading prediction…' : 'No saved prediction yet.'}</p>}
+        </section>
+    );
+};
+
+const ClosedDelivery: React.FC<{ delivery?: CompleteDeliveryDay; status: string }> = ({ delivery, status }) => (
+    <section className="dashboard-panel dashboard-delivery dashboard-closed p-5 sm:p-6" aria-label="Last closed delivery">
+        <PanelHead icon={ClipboardCheck} tone="plant" title="Last closed delivery"
+            right={delivery && <DeliveryDate date={delivery.deliveryDate} />} />
+        {delivery ? <>
+            <dl className="dashboard-delivery-receipts">
+                <DeliveryValue label="Actual receipt" value={delivery.arrived} />
+                <DeliveryValue label="Model receipt (expected)" value={delivery.appArrived} />
+            </dl>
+            <dl className="dashboard-delivery-meta">
+                <DeliveryValue label="Requirement" value={delivery.requirement} />
+                <DeliveryValue label="Plant indent" value={delivery.ordered} />
+                <DeliveryValue label="Model indent" value={delivery.appOrdered} />
+            </dl>
+        </> : <p className="mt-4 text-sm text-slate-600">{status}</p>}
+    </section>
+);
+
+const arrivalHeadings = [
+    ['D1', 'Delivery day or earlier'],
+    ['D2', '1 day after'],
+    ['D3', '2 days after'],
+    ['D4+', '3 days or later'],
+];
+
+const ArrivalTimeline: React.FC<{ rows: ReturnType<typeof summarizeDeliveryReceipts>['rows'] }> = ({ rows }) => (
+    <section className="dashboard-panel min-w-0 p-5 sm:p-6" aria-label="D1–D4 arrivals">
+        <PanelHead icon={Clock} tone="blue" title="D1–D4 arrivals" sub="Quintals by delivery date"
+            right={<div className="dashboard-arrival-key">
+                <span>Received</span><span>Expected</span>
+            </div>} />
+        <div className="dashboard-table-scroll dashboard-arrivals mt-4" role="region" aria-label="D1–D4 table" tabIndex={0}>
+            <table className="dashboard-table w-full text-sm">
+                <thead>
+                    <tr>
+                        <th scope="col">Delivery date</th>
+                        <th scope="col">Plant indent</th>
+                        <th scope="col">Received so far</th>
+                        {arrivalHeadings.map(([label, subtitle]) => <th scope="col" key={label}>
+                            {label}<small>{subtitle}</small>
+                        </th>)}
+                    </tr>
+                </thead>
+                <tbody>
+                    {rows.map(row => <tr key={row.date}>
+                        <th scope="row">
+                            <time dateTime={row.date}>{day(row.date)}</time>
+                            {row.closed && <small>Closed</small>}
+                        </th>
+                        <td>{row.order === null ? '—' : qtl(row.order)}</td>
+                        <td>{row.received > 0 || row.days.some(item => item.recorded) ? qtl(row.received) : '—'}</td>
+                        {row.days.map((item, index) => <td key={arrivalHeadings[index][0]}>
+                            {(item.recorded || item.received > 0) && <span>{qtl(item.received)}</span>}
+                            {item.expected !== null && <span className="dashboard-arrival-expected" aria-label={`Expected ${qtl(item.expected)} qtl`}>
+                                {qtl(item.expected)}
+                            </span>}
+                            {!item.recorded && item.received === 0 && item.expected === null && <span className="text-slate-500">—</span>}
+                        </td>)}
+                    </tr>)}
+                </tbody>
+            </table>
+        </div>
+    </section>
+);
+
 export const DashboardSummary: React.FC<Props> = ({
-    indentData, purchaseData, yardBalanceData, seasonStart, actions, onOpenScorecard,
+    indentData, purchaseData, yardBalanceData, seasonStart, latestRun, actions, onViewRun, onOpenScorecard,
 }) => {
     const { token } = useAuth();
     const today = toIsoDate(new Date());
     const [score, setScore] = useState<Scorecard>();
     const [scoreError, setScoreError] = useState(false);
-    const from = parseBusinessDay(seasonStart) ?? toIsoDate(addDays(new Date(), -30));
+    const start = parseBusinessDay(seasonStart) ?? parseBusinessDay(latestRun?.inputs.plantStartDate);
+    const { purchases, rows: arrivalRows } = useMemo(
+        () => summarizeDeliveryReceipts(purchaseData?.data ?? [], indentData?.data ?? [], start, today),
+        [purchaseData, indentData, start, today],
+    );
+    const from = start ?? purchases?.from ?? toIsoDate(addDays(new Date(), -30));
     useEffect(() => {
         if (!token) return;
         let cancelled = false;
@@ -98,7 +221,6 @@ export const DashboardSummary: React.FC<Props> = ({
 
     const completed = (score?.historyByDay ?? []).filter(hasCompleteComparison);
     const latest = completed[0];
-    const through = latest?.deliveryDate;
     const receiptDays: ReceivedDay[] = [...completed].reverse().map(row => ({ iso: row.deliveryDate, qty: row.arrived }));
     const yard = yardBalanceData?.data.find(row => parseBusinessDay(recordField(row, 'Date')) === today);
     const yardGate = yard ? parseQuintals(recordField(yard, 'Gate')) : null;
@@ -116,17 +238,17 @@ export const DashboardSummary: React.FC<Props> = ({
         <div className="dashboard-content">
             <section className="dashboard-hero" aria-labelledby="dashboard-title">
                 <div className="min-w-0">
-                    {through && <div className="dashboard-date"><CalendarDays size={16} aria-hidden="true" />Through {day(through)}</div>}
+                    {purchases && <div className="dashboard-date"><CalendarDays size={16} aria-hidden="true" />Receipts through {day(purchases.through)}</div>}
                     <h1 id="dashboard-title">Cane operations</h1>
                     {actions && <div className="dashboard-actions">{actions}</div>}
                 </div>
             </section>
 
-            {((receiptDays.length > 0 && totals) || showYard) && (
+            {(purchases || showYard) && (
                 <section className="dashboard-metrics" aria-label="Season metrics">
-                    {receiptDays.length > 0 && totals && (
-                        <SeasonMetric icon={Truck} tone="plant" label="Cane received" value={totals.arrived}
-                            sub={`${day(receiptDays[0].iso)} – ${day(receiptDays[receiptDays.length - 1].iso)} · ${totals.days} days`} />
+                    {purchases && (
+                        <SeasonMetric icon={Truck} tone="plant" label="Cane received" value={purchases.total}
+                            sub={`Purchase dates · ${day(purchases.from)} – ${day(purchases.through)}`} />
                     )}
                     {showYard && (
                         <SeasonMetric icon={Warehouse} tone="navy" label="In yard" value={yardGate + yardCentre}
@@ -135,38 +257,23 @@ export const DashboardSummary: React.FC<Props> = ({
                 </section>
             )}
 
-            {scoreError ? <p className="dashboard-empty" role="alert">Could not load the Dashboard.</p>
-                : !score ? <p className="dashboard-empty" role="status">Loading…</p>
-                : !latest || !totals ? <p className="dashboard-empty">No complete deliveries yet.</p>
-                : <>
-                    <div className="dashboard-analysis">
-                        <section className="dashboard-panel dashboard-indent min-w-0 p-5 sm:p-6">
-                            <PanelHead icon={ClipboardCheck} tone="navy" title="Last closed delivery" sub={day(latest.deliveryDate)} />
-                            <dl className="dashboard-closed-values mt-4">
-                                {[
-                                    ['Requirement', latest.requirement],
-                                    ['Plant Indent', latest.ordered],
-                                    ['Model Indent', latest.appOrdered],
-                                    ['Receipt', latest.arrived],
-                                    ['Model Receipt (Expected)', latest.appArrived],
-                                ].map(([label, value]) => (
-                                    <div key={label}>
-                                        <dt>{label}</dt>
-                                        <dd>{qtl(Number(value))} <span>qtl</span></dd>
-                                    </div>
-                                ))}
-                            </dl>
-                        </section>
+            <div className="dashboard-deliveries">
+                <PredictedIndent run={latestRun} onViewRun={onViewRun} />
+                <ClosedDelivery delivery={latest} status={scoreError ? 'Could not load closed deliveries.' : score ? 'No closed deliveries yet.' : 'Loading closed deliveries…'} />
+            </div>
 
+            {arrivalRows.length > 0 && <ArrivalTimeline rows={arrivalRows} />}
+
+            {latest && totals && <>
                         <section className="dashboard-panel min-w-0 p-5 sm:p-6">
-                            <PanelHead icon={Target} tone="slate" title="Season accuracy"
-                                sub={`${day(receiptDays[0].iso)} – ${day(latest.deliveryDate)} · ${totals.days} days`} />
+                            <PanelHead icon={Target} tone="slate" title="Closed delivery accuracy"
+                                sub={`Delivery dates · ${day(receiptDays[0].iso)} – ${day(latest.deliveryDate)} · ${totals.days} days`} />
                             <div className="dashboard-stats mt-4">
                                 {plantAccuracy !== null && <AccuracyTile icon={Factory} tone="plant" label="Plant Indent" value={plantAccuracy} />}
                                 {modelAccuracy !== null && <AccuracyTile icon={BrainCircuit} tone="model" label="Model Indent" value={modelAccuracy} />}
                             </div>
                             <div className="dashboard-inset mt-4 px-4 py-3">
-                                <h3 className="mb-2.5 text-xs font-semibold text-slate-700">Season totals · qtl</h3>
+                                <h3 className="mb-2.5 text-xs font-semibold text-slate-700">Closed delivery totals · qtl</h3>
                                 <dl className="dashboard-totals">
                                     {[
                                         ['Requirement', totals.requirement],
@@ -183,12 +290,10 @@ export const DashboardSummary: React.FC<Props> = ({
                                 </dl>
                             </div>
                         </section>
-                    </div>
-
                     <div className="dashboard-charts">
                         {receiptDays.length > 0 && (
                             <section className="dashboard-panel min-w-0 p-5 sm:p-6">
-                                <PanelHead icon={ChartColumn} tone="blue" title="Receipts by delivery date" />
+                                <PanelHead icon={ChartColumn} tone="blue" title="Receipts by closed delivery date" />
                                 <div className="mt-4">
                                     <ReceivedChart days={receiptDays} target={null} qtl={qtl} dayLabel={day} />
                                 </div>

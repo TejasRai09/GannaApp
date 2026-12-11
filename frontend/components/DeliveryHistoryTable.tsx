@@ -70,9 +70,6 @@ export const DeliveryHistoryTable: React.FC<{ rows: CompleteDeliveryDay[]; label
                     <tr key={row.deliveryDate}>
                         <th scope="row" className="px-3 py-2.5 text-left whitespace-nowrap">
                             {formatDateGB(row.deliveryDate)}
-                            {row.coveragePct !== null && row.coveragePct < 100 && <> <InfoTip title="Comparison coverage">
-                                <p>Arrival rates were available for {row.coveragePct.toFixed(1)}% of the requirement.</p>
-                            </InfoTip></>}
                         </th>
                         <DeliveryCells row={row} />
                     </tr>

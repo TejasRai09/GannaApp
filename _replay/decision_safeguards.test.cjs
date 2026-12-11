@@ -11,6 +11,42 @@ const { outputFiles } = buildSync({
 const engine = { exports: {} };
 new Function('module', 'exports', outputFiles[0].text)(engine, engine.exports);
 const { calculateIndentRun, calculateRecommendedIndents } = engine.exports;
+const { summarizeDeliveryReceipts } = require('../dist/domain/deliveryReceipts');
+
+test('purchase-date totals and D1–D4 receipts use their own dates and exclude incomplete purchase days', () => {
+    const received = (day, delivery, quantity) => ({
+        Code: '1', 'Purchase Date': `2026-12-${day}`, 'Indent Date': delivery, 'Qty in Qtls': quantity,
+    });
+    const closedDate = '2026-12-04';
+    const openDate = '2026-12-07';
+    const purchases = [
+        received('03', closedDate, 10),
+        received('04', closedDate, 20),
+        received('05', closedDate, 20),
+        received('06', closedDate, 30),
+        received('07', closedDate, 40),
+        received('09', closedDate, 5),
+        received('09', null, 6),
+        received('11', closedDate, 900),
+    ];
+    const indents = [
+        { 'Indent Date': closedDate, 'Qty in Qtls': 120 },
+        { 'Indent Date': openDate, 'Qty in Qtls': 60 },
+    ];
+    const report = summarizeDeliveryReceipts(
+        [...purchases, purchases[0]], indents, '2026-12-03', '2026-12-11',
+    );
+    assert.deepEqual(report.purchases, { total: 131, from: '2026-12-03', through: '2026-12-09' });
+    const [open, closed] = report.rows;
+    assert.equal(closed.date, closedDate);
+    assert.equal(closed.closed, true);
+    assert.equal(closed.received, 125);
+    assert.deepEqual(closed.days.map(day => day.received), [30, 20, 30, 45]);
+    assert.equal(open.date, openDate);
+    assert.equal(open.closed, false);
+    assert.deepEqual(open.days[1], { received: 0, expected: null, recorded: false });
+    assert.deepEqual(open.days[3], { received: 0, expected: 22.5, recorded: false });
+});
 
 const scorecard = { exports: {} };
 const historyBundle = buildSync({
