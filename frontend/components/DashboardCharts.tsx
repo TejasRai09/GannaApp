@@ -183,7 +183,7 @@ export const ReceivedChart: React.FC<{
             ref={box}
             tabIndex={0}
             role="group"
-            aria-label={n ? `Cane received per day, ${dayLabel(days[0].iso)} to ${dayLabel(days[n - 1].iso)}. Use the left and right arrow keys to read each day.` : 'Cane received per day'}
+            aria-label={n ? `Receipts by delivery date, ${dayLabel(days[0].iso)} to ${dayLabel(days[n - 1].iso)}. Use the left and right arrow keys to read each day.` : 'Receipts by delivery date'}
             onKeyDown={reader.onKeyDown}
             onFocus={reader.onFocus}
             onBlur={reader.onBlur}
@@ -243,7 +243,7 @@ export const ReceivedChart: React.FC<{
                         <div className="text-slate-300">No receipts in the purchase file</div>
                     ) : (
                         <div className="space-y-0.5">
-                            <ReadRow swatch={<BoxKey color={ON_DARK.received} />} label="Cane received" value={qtl(ad.qty)} strong />
+                            <ReadRow swatch={<BoxKey color={ON_DARK.received} />} label="Receipt" value={qtl(ad.qty)} strong />
                             {target !== null && target > 0 && <>
                                 <ReadRow swatch={<LineKey color="#e2e8f0" dashed />} label="Crushing target" value={qtl(target)} />
                                 <ReadRow label="Difference" value={signed(((ad.qty - target) / target) * 100)} />

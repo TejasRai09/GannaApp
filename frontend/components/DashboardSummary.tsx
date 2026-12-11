@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
     ArrowRight, BrainCircuit, CalendarDays, ChartColumn, ChartLine,
     ClipboardCheck, Factory, Target, Truck, Warehouse, type LucideIcon,
 } from 'lucide-react';
-import { parseBusinessDay, parseQuintals, recordField, uniqueReceiptRows } from '../../src/domain/operatingData';
+import { parseBusinessDay, parseQuintals, recordField } from '../../src/domain/operatingData';
 import { hasCompleteComparison } from '../../src/domain/scorecardHistory';
 import type { StoredData, YardBalanceRow } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -85,17 +85,7 @@ export const DashboardSummary: React.FC<Props> = ({
     const today = toIsoDate(new Date());
     const [score, setScore] = useState<Scorecard>();
     const [scoreError, setScoreError] = useState(false);
-    const receipts = useMemo(() => {
-        const totals = new Map<string, number>();
-        for (const row of uniqueReceiptRows(purchaseData?.data ?? [])) {
-            const date = parseBusinessDay(recordField(row, 'Purchase Date'));
-            const quantity = parseQuintals(recordField(row, 'Qty in Qtls', 'Qty'));
-            if (date && date < today && quantity !== null) totals.set(date, (totals.get(date) ?? 0) + quantity);
-        }
-        return [...totals].sort(([a], [b]) => a.localeCompare(b));
-    }, [purchaseData, today]);
-
-    const from = parseBusinessDay(seasonStart) ?? receipts[0]?.[0] ?? toIsoDate(addDays(new Date(), -30));
+    const from = parseBusinessDay(seasonStart) ?? toIsoDate(addDays(new Date(), -30));
     useEffect(() => {
         if (!token) return;
         let cancelled = false;
@@ -109,10 +99,7 @@ export const DashboardSummary: React.FC<Props> = ({
     const completed = (score?.historyByDay ?? []).filter(hasCompleteComparison);
     const latest = completed[0];
     const through = latest?.deliveryDate;
-    const receiptDays: ReceivedDay[] = through
-        ? receipts.filter(([date]) => date >= from && date <= through).map(([iso, qty]) => ({ iso, qty }))
-        : [];
-    const receiptTotal = receiptDays.reduce((sum, row) => sum + (row.qty ?? 0), 0);
+    const receiptDays: ReceivedDay[] = [...completed].reverse().map(row => ({ iso: row.deliveryDate, qty: row.arrived }));
     const yard = yardBalanceData?.data.find(row => parseBusinessDay(recordField(row, 'Date')) === today);
     const yardGate = yard ? parseQuintals(recordField(yard, 'Gate')) : null;
     const yardCentre = yard ? parseQuintals(recordField(yard, 'Centre', 'Center')) : null;
@@ -135,11 +122,11 @@ export const DashboardSummary: React.FC<Props> = ({
                 </div>
             </section>
 
-            {(receiptDays.length > 0 || showYard) && (
+            {((receiptDays.length > 0 && totals) || showYard) && (
                 <section className="dashboard-metrics" aria-label="Season metrics">
-                    {receiptDays.length > 0 && (
-                        <SeasonMetric icon={Truck} tone="plant" label="Cane received" value={receiptTotal}
-                            sub={`${day(receiptDays[0].iso)} – ${day(receiptDays[receiptDays.length - 1].iso)}`} />
+                    {receiptDays.length > 0 && totals && (
+                        <SeasonMetric icon={Truck} tone="plant" label="Cane received" value={totals.arrived}
+                            sub={`${day(receiptDays[0].iso)} – ${day(receiptDays[receiptDays.length - 1].iso)} · ${totals.days} days`} />
                     )}
                     {showYard && (
                         <SeasonMetric icon={Warehouse} tone="navy" label="In yard" value={yardGate + yardCentre}
@@ -173,7 +160,7 @@ export const DashboardSummary: React.FC<Props> = ({
 
                         <section className="dashboard-panel min-w-0 p-5 sm:p-6">
                             <PanelHead icon={Target} tone="slate" title="Season accuracy"
-                                sub={`${day(from)} – ${day(latest.deliveryDate)} · ${totals.days} days`} />
+                                sub={`${day(receiptDays[0].iso)} – ${day(latest.deliveryDate)} · ${totals.days} days`} />
                             <div className="dashboard-stats mt-4">
                                 {plantAccuracy !== null && <AccuracyTile icon={Factory} tone="plant" label="Plant Indent" value={plantAccuracy} />}
                                 {modelAccuracy !== null && <AccuracyTile icon={BrainCircuit} tone="model" label="Model Indent" value={modelAccuracy} />}
@@ -201,7 +188,7 @@ export const DashboardSummary: React.FC<Props> = ({
                     <div className="dashboard-charts">
                         {receiptDays.length > 0 && (
                             <section className="dashboard-panel min-w-0 p-5 sm:p-6">
-                                <PanelHead icon={ChartColumn} tone="blue" title="Cane received per day" />
+                                <PanelHead icon={ChartColumn} tone="blue" title="Receipts by delivery date" />
                                 <div className="mt-4">
                                     <ReceivedChart days={receiptDays} target={null} qtl={qtl} dayLabel={day} />
                                 </div>

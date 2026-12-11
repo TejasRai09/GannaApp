@@ -1,4 +1,4 @@
-import { parseBusinessDay, parseQuintals, receiptIdentity, recordField, uniqueReceiptRows } from '../src/domain/operatingData';
+import { DEFAULT_CENTER_MAPPING, parseBusinessDay, parseQuintals, receiptIdentity, recordField, uniqueReceiptRows } from '../src/domain/operatingData';
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { HomePage } from './pages/HomePage';
@@ -36,8 +36,6 @@ export type Page = 'home' | 'login' | 'signup' | 'dashboard' | 'calculator' | 'h
 export type DataType = 'bonding' | 'indent' | 'purchase';
 export type HomePageTheme = 'ganna' | 'millniti' | 'indentsahayak';
 
-
-const DEFAULT_CENTER_MAPPING = { '26': '1', '27': '1', '36': '1', '37': '1', '38': '1', '135': '1' };
 
 const AppContent: React.FC = () => {
     const { currentUser, token, login, logout, impersonate, refreshOrganization } = useAuth();

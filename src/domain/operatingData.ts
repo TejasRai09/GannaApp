@@ -1,5 +1,9 @@
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
+export const DEFAULT_CENTER_MAPPING: Readonly<Record<string, string>> = Object.freeze({
+  '26': '1', '27': '1', '36': '1', '37': '1', '38': '1', '135': '1',
+});
+
 export function parseBusinessDay(value: unknown): string | null {
   if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : null;
   const text = typeof value === 'string' ? value.trim() : '';

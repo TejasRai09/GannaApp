@@ -10,7 +10,7 @@ import { Header } from '../components/common/Header';
 import { useAuth } from '../context/AuthContext';
 import { addDays, formatDateGB } from '../services/dateUtils';
 import {
-    getScorecard, getScorecardRows, fulfilmentPct, toIsoDate,
+    getScorecard, fulfilmentPct,
     type Scorecard, type ScorecardRow,
 } from '../services/feedbackService';
 import { downloadXlsx, type XlsxColumn } from '../services/xlsxWriter';
@@ -32,22 +32,24 @@ const fmt = (v: number | null | undefined, dp = 0) =>
 const shortDay = (iso: string) =>
     new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
-const num = (v: any): number => (v === null || v === undefined || v === '' ? 0 : Number(v));
+const sumKnown = (a: number | null, b: number | null) => a === null && b === null ? null : (a ?? 0) + (b ?? 0);
 
 /** One centre on one delivery date, with every figure the page and the Excel show. */
 interface CentreFigures {
     date: string; code: string; name: string; isGate: boolean;
-    required: number; receipt: number; plantIndent: number; appIndent: number; appArrived: number;
+    required: number | null; receipt: number; plantIndent: number; appIndent: number | null; appArrived: number;
 }
-const toFigures = (r: ScorecardRow): CentreFigures => {
-    const receipt = num(r.actual_arrival), plantIndent = num(r.actual_indent), appIndent = num(r.app_indent);
-    return {
-        date: r.delivery_date, code: String(r.centre_id), name: r.centre_name ?? String(r.centre_id), isGate: !!r.is_gate,
-        required: num(r.requirement), receipt, plantIndent, appIndent,
-        // The app's indent at the share of the plant team's indent that arrived.
-        appArrived: plantIndent > 0 ? appIndent * (receipt / plantIndent) : 0,
-    };
-};
+const toFigures = (row: ScorecardRow): CentreFigures => ({
+    date: row.delivery_date,
+    code: row.centre_id,
+    name: row.centre_name,
+    isGate: Boolean(row.is_gate),
+    required: row.requirement,
+    receipt: row.actual_arrival,
+    plantIndent: row.actual_indent,
+    appIndent: row.app_indent,
+    appArrived: row.model_receipt,
+});
 const CENTRE_COLS: XlsxColumn[] = [
     { header: 'Centre Code', kind: 'text', width: 9 },
     { header: 'Centre Name', kind: 'text', width: 24 },
@@ -55,11 +57,14 @@ const CENTRE_COLS: XlsxColumn[] = [
     ...DELIVERY_COLUMNS,
 ];
 const centreDelivery = (f: CentreFigures): DeliveryFigures => {
-    const plantMiss = f.receipt - f.required, appMiss = f.appArrived - f.required;
+    const required = f.required ?? 0;
+    const plantMiss = required > 0 ? f.receipt - required : null;
+    const appMiss = required > 0 ? f.appArrived - required : null;
     return {
         deliveryDate: f.date, requirement: f.required, ordered: f.plantIndent,
         appOrdered: f.appIndent, arrived: f.receipt, appArrived: f.appArrived, plantMiss, appMiss,
-        winner: Math.abs(appMiss) < Math.abs(plantMiss) ? 'app' : Math.abs(plantMiss) < Math.abs(appMiss) ? 'plant' : 'tie',
+        winner: plantMiss === null || appMiss === null ? null
+            : Math.abs(appMiss) < Math.abs(plantMiss) ? 'app' : Math.abs(plantMiss) < Math.abs(appMiss) ? 'plant' : 'tie',
     };
 };
 const centreSheetRow = (f: CentreFigures) => [
@@ -83,7 +88,6 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
 
     const [days, setDays] = useState(0);
     const [score, setScore] = useState<Scorecard | null>(null);
-    const [rows, setRows] = useState<ScorecardRow[]>([]);
     /** Delivery date shown in the By centre table, or 'all' for the period. */
     const [centreDate, setCentreDate] = useState<string>('');
     const [loading, setLoading] = useState(false);
@@ -102,9 +106,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
         setLoading(true);
         setError(null);
         try {
-            const [sc, rs] = await Promise.all([getScorecard(token, from, to, 'improved'), getScorecardRows(token, from, to, 'improved')]);
-            setScore(sc);
-            setRows(rs.rows);
+            setScore(await getScorecard(token, from, to, 'improved', true));
         } catch (e: any) {
             setError(e?.message || 'Could not load the comparison');
         } finally {
@@ -116,10 +118,8 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
 
     const closedDeliveries = useMemo(() => (score?.historyByDay ?? []).filter(hasCompleteComparison), [score]);
     const through = closedDeliveries[0]?.deliveryDate;
-    const figures = useMemo(() => {
-        const included = new Set(closedDeliveries.map(row => row.deliveryDate));
-        return rows.filter(row => included.has(row.delivery_date)).map(toFigures);
-    }, [rows, closedDeliveries]);
+    const firstDelivery = closedDeliveries[closedDeliveries.length - 1]?.deliveryDate;
+    const figures = useMemo(() => (score?.rows ?? []).map(toFigures), [score]);
     const centreDates = useMemo(() => [...new Set(figures.map(f => f.date))].sort().reverse(), [figures]);
     // Open on the latest delivery date; keep the choice while it still exists.
     useEffect(() => {
@@ -131,20 +131,19 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
             if (centreDate !== 'all' && f.date !== centreDate) continue;
             const e = by.get(f.code);
             if (!e) { by.set(f.code, { ...f }); continue; }
-            e.required += f.required; e.receipt += f.receipt; e.plantIndent += f.plantIndent;
-            e.appIndent += f.appIndent; e.appArrived += f.appArrived;
+            e.required = sumKnown(e.required, f.required); e.receipt += f.receipt; e.plantIndent += f.plantIndent;
+            e.appIndent = sumKnown(e.appIndent, f.appIndent); e.appArrived += f.appArrived;
         }
-        return [...by.values()].sort((x, y) => y.required - x.required);
+        return [...by.values()].sort((x, y) => (y.required ?? 0) - (x.required ?? 0));
     }, [figures, centreDate]);
 
-    const iso = toIsoDate;
     const [downloading, setDownloading] = useState(false);
     // Whole scorecard: centre by date, day totals, and what the columns mean.
     const downloadExcel = useCallback(() => {
-        if (!through) return;
+        if (!firstDelivery || !through) return;
         setDownloading(true);
         try {
-            downloadXlsx(`Scorecard_${iso(from)}_to_${through}.xlsx`, [
+            downloadXlsx(`Scorecard_${firstDelivery}_to_${through}.xlsx`, [
                 { name: 'Centre wise', columns: CENTRE_COLS, rows: figures.map(centreSheetRow) },
                 { name: 'Day wise', columns: DELIVERY_COLUMNS, rows: closedDeliveries.map(deliverySheetRow) },
             ]);
@@ -153,13 +152,13 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
         } finally {
             setDownloading(false);
         }
-    }, [figures, from, through, closedDeliveries]);
+    }, [figures, firstDelivery, through, closedDeliveries]);
     // The By centre table as shown: one date, or every date of the period.
     const downloadCentres = useCallback(() => {
         const pick = centreDate === 'all' ? figures : figures.filter(f => f.date === centreDate);
-        const label = centreDate === 'all' ? `${iso(from)}_to_${through}` : centreDate;
+        const label = centreDate === 'all' ? `${firstDelivery}_to_${through}` : centreDate;
         downloadXlsx(`Centres_${label}.xlsx`, [{ name: 'Centre wise', columns: CENTRE_COLS, rows: pick.map(centreSheetRow) }]);
-    }, [figures, centreDate, from, through]);
+    }, [figures, centreDate, firstDelivery, through]);
 
     const o = score?.overall;
     const appAcc = o ? fulfilmentPct(o.appAbsError, o.requirement) : null;
@@ -182,7 +181,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                         <div className="scorecard-title">
                             <h1 id="scorecard-title">Variance &amp; Scorecard</h1>
                         </div>
-                        {through && <p>{shortDay(iso(from))} – {shortDay(through)}</p>}
+                        {firstDelivery && through && <p>{shortDay(firstDelivery)} – {shortDay(through)}</p>}
                     </div>
                     <div className="scorecard-actions">
                         <div className="scorecard-period">

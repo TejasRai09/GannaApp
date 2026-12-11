@@ -14,30 +14,39 @@ const { calculateIndentRun, calculateRecommendedIndents } = engine.exports;
 
 const scorecard = { exports: {} };
 const historyBundle = buildSync({
-    entryPoints: [path.join(frontend, '..', 'src', 'domain', 'scorecardHistory.ts')],
+    entryPoints: [path.join(frontend, '..', 'src', 'domain', 'scorecardReport.ts')],
     bundle: true, platform: 'node', format: 'cjs', write: false,
 });
 new Function('module', 'exports', historyBundle.outputFiles[0].text)(scorecard, scorecard.exports);
 
-test('season history preserves partial comparisons, early actuals and open plant indents', () => {
-    const comparison = { deliveryDate: '2026-11-05', requirement: 80, ordered: 100, appOrdered: 120,
-        arrived: 70, appArrived: 84, plantMiss: -10, appMiss: 4, winner: 'app' };
-    const forecasts = new Map([['2026-11-05', { requirement: 100, appOrdered: 140 }]]);
-    const uploads = new Map([
-        ['2026-10-30', { ordered: 33200, arrived: 29000 }],
-        ['2026-12-14', { ordered: 98700, arrived: null }],
-    ]);
-    const [open, comparable, early] = scorecard.exports.deliveryHistory([comparison], forecasts, uploads, new Map(), '2026-12-04');
-    assert.equal(open.ordered, 98700);
-    assert.equal(open.closed, false);
-    assert.equal(open.arrived, null);
-    assert.deepEqual(comparable, { ...comparison, closed: true, coveragePct: 80 });
-    assert.equal(early.deliveryDate, '2026-10-30');
-    assert.equal(early.ordered, 33200);
-    assert.equal(early.winner, null);
-    assert.deepEqual([open, comparable, early].filter(scorecard.exports.hasCompleteComparison), [comparable]);
-    assert.equal(scorecard.exports.hasCompleteComparison({ ...comparable, appArrived: null }), false);
-    assert.equal(scorecard.exports.hasCompleteComparison({ ...comparable, arrived: 0 }), true);
+test('whole-mill receipts reconcile by centre, day and period without extrapolating an unknown rate', () => {
+    const delivery = '2026-12-04';
+    const forecasts = [
+        { date: delivery, centre: '1', name: 'Gate', isGate: true, requirement: 98905.32, indent: 96087, recordedReceipt: 99917.68 },
+        { date: delivery, centre: '2', name: 'Centre 2', isGate: false, requirement: 1094.67, indent: 1500, recordedReceipt: 97.52 },
+    ];
+    const indents = [{ Code: '36', 'Indent Date': delivery, 'Qty in Qtls': '100800' }];
+    const purchases = [
+        { Code: '36', 'Purchase Date': delivery, 'Indent Date': delivery, 'Qty in Qtls': '99917.68' },
+        { Code: '2', 'Purchase Date': delivery, 'Indent Date': delivery, 'Qty in Qtls': '97.52' },
+        ...['05', '06', '07'].map(d => ({
+            Code: '1', 'Purchase Date': `2026-12-${d}`, 'Indent Date': '2026-12-05', 'Qty in Qtls': '2000',
+        })),
+    ];
+    const report = scorecard.exports.buildScorecard(forecasts, indents, purchases, '2026-12-11');
+    const [day] = report.historyByDay;
+    assert.equal(day.deliveryDate, delivery);
+    assert.equal(Math.round(day.arrived * 100), 10001520);
+    assert.equal(day.ordered, 100800);
+    assert.equal(day.appOrdered, 97587);
+    assert.equal(Math.round(day.requirement * 100), 9999999);
+    assert.equal(day.appArrived, 96087 * (99917.68 / 100800) + 97.52);
+    assert.equal(report.rows.find(row => row.centre_id === '2').model_receipt, 97.52);
+    assert.equal(report.rows.reduce((sum, row) => sum + row.actual_arrival, 0), day.arrived);
+    assert.equal(report.overall.arrived, day.arrived);
+    assert.equal(report.overall.appArrived, day.appArrived);
+    assert.equal(report.historyByDay.length, 1);
+    assert.equal(scorecard.exports.buildScorecard(forecasts, indents, purchases.slice(0, -1), '2026-12-11').historyByDay.length, 0);
 });
 
 const DAY = 86400000;

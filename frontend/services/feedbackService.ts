@@ -50,97 +50,7 @@ export interface LedgerRow {
   week_of_season: number | null;
 }
 
-/**
- * One delivery day, both ordering decisions measured against the requirement.
- *
- *   requirement  what the mill needed
- *   ordered      what the plant team actually indented
- *   arrived      what actually turned up against that order
- *   appOrdered   what the app said to order
- *   appArrived   what the app's order WOULD have brought, at the yield
- *                actually observed that day
- */
-export interface ScorecardDay {
-  deliveryDate: string;
-  centres: number;
-  requirement: number;
-  ordered: number;
-  appOrdered: number;
-  arrived: number;
-  appArrived: number;
-  /** Signed: positive means more cane than needed, negative means short. */
-  plantMiss: number;
-  appMiss: number;
-  winner: 'app' | 'plant' | 'tie';
-  /** What the app expected the plant team's own indent to bring: indent x the app's arrival rate. */
-  mlPredicted: number;
-}
-
-export interface ScorecardCentre {
-  centreId: string;
-  centreName: string | null;
-  isGate: boolean;
-  centres: number;
-  requirement: number;
-  ordered: number;
-  appOrdered: number;
-  arrived: number;
-  appArrived: number;
-  plantMiss: number;
-  appMiss: number;
-  mlPredicted: number;
-}
-
-/** One centre on one delivery day, as the scorecard sums it. */
-export interface ScorecardRow {
-  delivery_date: string;
-  centre_id: string;
-  centre_name: string | null;
-  is_gate: number;
-  requirement: string | number;
-  actual_indent: string | number;
-  actual_arrival: string | number;
-  app_indent: string | number;
-  ml_rate: string | number | null;
-}
-
-export interface ScorecardTotals {
-  days: number;
-  centres: number;
-  requirement: number;
-  ordered: number;
-  appOrdered: number;
-  arrived: number;
-  appArrived: number;
-  plantAbsError: number;
-  appAbsError: number;
-  /** Signed, summed over days: the direction the mill was wrong in. */
-  plantBias: number;
-  appBias: number;
-  plantWins: number;
-  appWins: number;
-  mlPredicted: number;
-  /** Summed over days: |actual receipt - ML predicted arrival|. */
-  mlAbsError: number;
-}
-
-export interface Scorecard {
-  overall: ScorecardTotals;
-  byDay: ScorecardDay[];
-  historyByDay: DeliveryHistoryDay[];
-  byCentre: ScorecardCentre[];
-  forecastByDay?: { deliveryDate: string; expected: string | number; source: 'saved' | 'recalculated' }[];
-  coverage: {
-    total_days: number;
-    total_rows: number;
-    with_ordered: number;
-    with_arrived: number;
-    /** Delivery days held back because their cane is still arriving. */
-    days_still_arriving: number;
-    closed_days?: number;
-    unscored_closed_days?: number;
-  };
-}
+export type Scorecard = Omit<ReturnType<typeof buildScorecard>, 'rows'> & { rows?: ScorecardRow[] };
 
 /** MySQL DATE wants YYYY-MM-DD, and it must be the local date, not UTC. */
 export const toIsoDate = (d: Date): string => {
@@ -314,17 +224,12 @@ export const getLedger = (token: string, from: Date, to: Date, centreId = 'all')
     { token },
   );
 
-export const getScorecardRows = (token: string, from: Date, to: Date, view: 'improved' | 'asran' | 'replay' = 'asran') =>
-  apiFetch<{ ok: boolean; rows: ScorecardRow[] }>(
-    `/api/feedback/scorecard/rows?from=${toIsoDate(from)}&to=${toIsoDate(to)}&view=${view}`,
-    { token },
-  );
-
-export const getScorecard = (token: string, from: Date, to: Date, view: 'improved' | 'asran' | 'replay' = 'asran') =>
-  apiFetch<{ ok: boolean } & Scorecard>(
-    `/api/feedback/scorecard?from=${toIsoDate(from)}&to=${toIsoDate(to)}&view=${view}`,
-    { token },
-  );
+export const getScorecard = (
+  token: string, from: Date, to: Date, view: 'improved' | 'asran' | 'replay' = 'asran', includeRows = false,
+) => apiFetch<{ ok: boolean } & Scorecard>(
+  `/api/feedback/scorecard?from=${toIsoDate(from)}&to=${toIsoDate(to)}&view=${view}${includeRows ? '&detail=1' : ''}`,
+  { token },
+);
 
 /**
  * Volume-weighted accuracy: total absolute miss as a share of total
@@ -345,4 +250,5 @@ export const biasPct = (bias: number, requirement: number): number | null =>
 /** Delivered share of what was ordered. */
 export const yieldPct = (arrived: number, ordered: number): number | null =>
   ordered > 0 ? (arrived / ordered) * 100 : null;
-import type { DeliveryHistoryDay } from '../../src/domain/scorecardHistory';
+import type { buildScorecard, ScorecardRow } from '../../src/domain/scorecardReport';
+export type { ScorecardRow } from '../../src/domain/scorecardReport';

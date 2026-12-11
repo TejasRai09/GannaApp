@@ -32,7 +32,7 @@ export const DeliveryHead: React.FC<{ skipDate?: boolean }> = ({ skipDate = fals
         <th key={header} scope="col" className={`px-3 py-2.5 whitespace-nowrap font-semibold bg-slate-50 ${header === 'Date' ? 'text-left' : 'text-right'}`}>
             {header}
             {header === 'Model Receipt (Expected)' && <> <InfoTip title={header}>
-                <p>Estimated receipt based on the model indent and the observed arrival rates.</p>
+                <p>Uses the model indent and observed arrival rates where available. Other receipts use the recorded weight.</p>
             </InfoTip></>}
         </th>
     ))}
@@ -42,7 +42,7 @@ const quantity = (value: number | null) => value === null ? '—' : value.toLoca
 
 const ErrorCell: React.FC<{ value: number | null; shade: string }> = ({ value, shade }) => (
     <td className={`px-3 py-2.5 text-right tabular-nums whitespace-nowrap ${shade} ${value === null || value === 0 ? 'text-slate-500' : value < 0 ? 'text-red-700' : 'text-amber-700'}`}>
-        {value === null ? '—' : `${value > 0 ? '+' : ''}${(100 * value).toFixed(1)}%`}
+        {value === null ? '—' : Math.abs(value) < 0.0005 ? '0.0%' : `${value > 0 ? '+' : ''}${(100 * value).toFixed(1)}%`}
     </td>
 );
 
@@ -71,7 +71,7 @@ export const DeliveryHistoryTable: React.FC<{ rows: CompleteDeliveryDay[]; label
                         <th scope="row" className="px-3 py-2.5 text-left whitespace-nowrap">
                             {formatDateGB(row.deliveryDate)}
                             {row.coveragePct !== null && row.coveragePct < 100 && <> <InfoTip title="Comparison coverage">
-                                <p>{row.coveragePct.toFixed(1)}% of the requirement is included.</p>
+                                <p>Arrival rates were available for {row.coveragePct.toFixed(1)}% of the requirement.</p>
                             </InfoTip></>}
                         </th>
                         <DeliveryCells row={row} />
