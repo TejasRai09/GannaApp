@@ -11,7 +11,16 @@ const { outputFiles } = buildSync({
 const engine = { exports: {} };
 new Function('module', 'exports', outputFiles[0].text)(engine, engine.exports);
 const { calculateIndentRun, calculateRecommendedIndents } = engine.exports;
-const { datedYardStock, summarizeDeliveryReceipts } = require('../dist/domain/deliveryReceipts');
+const { datedYardStock, summarizeDeliveryReceipts, yardStockForDecision } = require('../dist/domain/deliveryReceipts');
+
+test('a decision uses yard stock from exactly one day earlier', () => {
+    const yard = [
+        { Date: '10.12.26', Gate: '6,442', Centre: '12,561' },
+        { Date: '2026-12-11', Gate: 500, Centre: 500 },
+    ];
+    assert.deepEqual(yardStockForDecision(yard, '2026-12-11'), { date: '2026-12-10', gate: 6442, centre: 12561 });
+    assert.equal(yardStockForDecision(yard, '2026-12-13'), null);
+});
 
 test('yard stock needs both dated readings, including a valid recorded zero', () => {
     assert.deepEqual([...datedYardStock([

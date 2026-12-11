@@ -6,6 +6,22 @@ const dayTime = (date: string) => Date.parse(`${date}T00:00:00Z`);
 export const shiftDeliveryDate = (date: string, days: number) =>
   new Date(dayTime(date) + days * DAY_MS).toISOString().slice(0, 10);
 
+export function decisionYardStockDate(decision: unknown): string | null {
+  const date = parseBusinessDay(decision);
+  return date ? shiftDeliveryDate(date, -1) : null;
+}
+
+export function yardStockForDecision(rows: object[], decision: unknown) {
+  const date = decisionYardStockDate(decision);
+  const row = date ? rows.find(item => parseBusinessDay(recordField(item, 'Date')) === date) : undefined;
+  if (!row || !date) return null;
+  return {
+    date,
+    gate: parseQuintals(recordField(row, 'Gate')),
+    centre: parseQuintals(recordField(row, 'Centre', 'Center')),
+  };
+}
+
 export function datedYardStock(rows: object[]) {
   const dates = new Set<string>();
   for (const row of rows) {

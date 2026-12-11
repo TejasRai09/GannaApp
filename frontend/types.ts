@@ -131,6 +131,8 @@ export interface CalculationInputs {
     standardStockGate: number;
     availableStockCentre: number;
     availableStockGate: number;
+    /** Date on which the available gate and centre balances were recorded. */
+    yardStockDate?: string;
     plantStartDate: string;
     seasonTotalDays: number;
     seasonalCrushingCapacity: number;

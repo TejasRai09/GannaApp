@@ -1,4 +1,5 @@
-import { DEFAULT_CENTER_MAPPING, parseBusinessDay, parseQuintals, receiptIdentity, recordField, uniqueReceiptRows } from '../src/domain/operatingData';
+import { DEFAULT_CENTER_MAPPING, parseBusinessDay, receiptIdentity, recordField, uniqueReceiptRows } from '../src/domain/operatingData';
+import { decisionYardStockDate, yardStockForDecision } from '../src/domain/deliveryReceipts';
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { HomePage } from './pages/HomePage';
@@ -19,7 +20,7 @@ import { TeamManagementPage } from './pages/TeamManagementPage';
 import { BrandingPage } from './pages/BrandingPage';
 import { PricingPage } from './pages/PricingPage';
 // FIX: Update import for CalculationInputs
-import { syncOutcomes } from './services/feedbackService';
+import { syncOutcomes, toIsoDate } from './services/feedbackService';
 import { calculateIndentRun } from './services/calculationService';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider, useToast } from './context/ToastContext';
@@ -65,12 +66,12 @@ const AppContent: React.FC = () => {
     const [plantCapacity, setPlantCapacity] = useState<number>(80);
     const [totalDailyRequirement, setTotalDailyRequirement] = useState<number>(100000);
     const [plannedDailyIndent, setPlannedDailyIndent] = useState<number>(0);
-    const [currentDate, setCurrentDate] = useState<string>(new Date().toISOString().split('T')[0]);
+    const [currentDate, setCurrentDate] = useState<string>(() => toIsoDate(new Date()));
     useEffect(() => setPlannedDailyIndent(0), [currentDate, currentUser?.organizationId]);
     const [standardStockCentre, setStandardStockCentre] = useState<number>(6000);
     const [standardStockGate, setStandardStockGate] = useState<number>(9000);
-    const [availableStockCentre, setAvailableStockCentre] = useState<number>(6000);
-    const [availableStockGate, setAvailableStockGate] = useState<number>(9000);
+    const [availableStockCentre, setAvailableStockCentre] = useState<number>(NaN);
+    const [availableStockGate, setAvailableStockGate] = useState<number>(NaN);
     const [constraints, setConstraints] = useState<Constraint[]>([]);
     
     const [activeCalculationId, setActiveCalculationId] = useState<string | null>(null);
@@ -287,12 +288,12 @@ const AppContent: React.FC = () => {
         return () => { cancelled = true; };
     }, [token, currentUser]);
 
-    // Use stock dated for the decision morning. A missing file still allows
-    // the auditor to enter both balances for that day, including real zeroes.
+    // The stock date is the day before the decision. Auditors can enter a
+    // missing balance for that stock date, including a recorded zero.
     useEffect(() => {
-        const match = yardBalanceData?.data.find(row => parseBusinessDay(recordField(row, 'Date')) === currentDate);
-        setAvailableStockGate(match ? parseQuintals(recordField(match, 'Gate')) ?? NaN : NaN);
-        setAvailableStockCentre(match ? parseQuintals(recordField(match, 'Centre', 'Center')) ?? NaN : NaN);
+        const stock = yardStockForDecision(yardBalanceData?.data ?? [], currentDate);
+        setAvailableStockGate(stock?.gate ?? NaN);
+        setAvailableStockCentre(stock?.centre ?? NaN);
     }, [yardBalanceData, currentDate, currentUser?.organizationId]);
 
     // Refresh history when navigating to the history page (in case another session added/deleted runs)
@@ -465,7 +466,7 @@ const AppContent: React.FC = () => {
         const noCrushing = plantCapacity === 0 || totalDailyRequirement === 0
             || constraints.some(c => c.type === 'mill' && c.impactFactor >= 1 && parseBusinessDay(c.date) === deliverOn);
         if (!noCrushing && ![availableStockGate, availableStockCentre].every(value => Number.isFinite(value) && value >= 0)) {
-            setError('Enter the actual gate and centre yard stock for the selected decision date.');
+            setError(`Enter the recorded gate and centre yard balances for ${decisionYardStockDate(currentDate)}, the day before this decision.`);
             return;
         }
         // Refuse to run on files that stop short of yesterday. On old arrivals
@@ -532,7 +533,11 @@ const AppContent: React.FC = () => {
                 // The arrival-rate nowcast was tested on the decided indent; on the
                 // slip export the earlier method stays.
                 maturityMethod: isPadIndent(indentData.data) ? 'nowcast' : 'model',
-                ...overrideInputs // Apply overrides from simulation if any
+                ...overrideInputs, // Apply overrides from simulation if any
+                yardStockDate: [overrideInputs?.availableStockGate ?? availableStockGate,
+                    overrideInputs?.availableStockCentre ?? availableStockCentre].every(Number.isFinite)
+                    ? decisionYardStockDate(overrideInputs?.currentDate ?? currentDate) ?? undefined
+                    : undefined,
             };
             const { inputs: decisionInputs, results } = calculateIndentRun(inputs);
             const { bondingData: _bonding, indentData: _indents, purchaseData: _purchases, ...runParameters } = decisionInputs;
