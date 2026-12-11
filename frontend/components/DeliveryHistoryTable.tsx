@@ -19,6 +19,14 @@ export const DELIVERY_COLUMNS: XlsxColumn[] = [
 export const deliveryPercent = (miss: number | null, requirement: number | null) =>
     miss !== null && requirement !== null && requirement > 0 ? miss / requirement : null;
 
+export const formatDeliveryPercent = (value: number | null) =>
+    value === null ? '—' : Math.abs(value) < 0.0005 ? '0.0%' : `${value > 0 ? '+' : ''}${(100 * value).toFixed(1)}%`;
+
+export const receiptVarianceFormula = (receipt: number, requirement: number) => {
+    const qtl = (value: number) => value.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+    return `(${qtl(receipt)} − ${qtl(requirement)}) ÷ ${qtl(requirement)} × 100 = ${formatDeliveryPercent(deliveryPercent(receipt - requirement, requirement))}`;
+};
+
 export const winnerLabel = (winner: DeliveryFigures['winner']) =>
     winner === 'app' ? 'Model Indent' : winner === 'plant' ? 'Plant Indent' : winner === 'tie' ? 'Level' : null;
 
@@ -40,26 +48,30 @@ export const DeliveryHead: React.FC<{ skipDate?: boolean }> = ({ skipDate = fals
 
 const quantity = (value: number | null) => value === null ? '—' : value.toLocaleString('en-IN', { maximumFractionDigits: 0 });
 
-const ErrorCell: React.FC<{ value: number | null; shade: string }> = ({ value, shade }) => (
-    <td className={`px-3 py-2.5 text-right tabular-nums whitespace-nowrap ${shade} ${value === null || value === 0 ? 'text-slate-500' : value < 0 ? 'text-red-700' : 'text-amber-700'}`}>
-        {value === null ? '—' : Math.abs(value) < 0.0005 ? '0.0%' : `${value > 0 ? '+' : ''}${(100 * value).toFixed(1)}%`}
+const ErrorCell: React.FC<{ value: number | null; shade: string; calculation?: string }> = ({ value, shade, calculation }) => (
+    <td title={calculation} className={`px-3 py-2.5 text-right tabular-nums whitespace-nowrap ${shade} ${value === null || value === 0 ? 'text-slate-500' : value < 0 ? 'text-red-700' : 'text-amber-700'}`}>
+        {formatDeliveryPercent(value)}
     </td>
 );
 
-export const DeliveryCells: React.FC<{ row: DeliveryFigures }> = ({ row }) => <>
+export const DeliveryCells: React.FC<{ row: DeliveryFigures; showCalculations?: boolean }> = ({ row, showCalculations }) => <>
     {[row.requirement, row.ordered, row.appOrdered, row.arrived, row.appArrived].map((value, index) => (
         <td key={DELIVERY_COLUMNS[index + 1].header} className={`px-3 py-2.5 text-right tabular-nums whitespace-nowrap ${index === 0 ? 'font-semibold' : ''}`}>
             {quantity(value)}
         </td>
     ))}
-    <ErrorCell value={deliveryPercent(row.plantMiss, row.requirement)} shade="bg-emerald-50/50" />
-    <ErrorCell value={deliveryPercent(row.appMiss, row.requirement)} shade="bg-indigo-50/50" />
+    <ErrorCell value={deliveryPercent(row.plantMiss, row.requirement)} shade="bg-emerald-50/50"
+        calculation={showCalculations && row.arrived !== null && row.requirement ? receiptVarianceFormula(row.arrived, row.requirement) : undefined} />
+    <ErrorCell value={deliveryPercent(row.appMiss, row.requirement)} shade="bg-indigo-50/50"
+        calculation={showCalculations && row.appArrived !== null && row.requirement ? receiptVarianceFormula(row.appArrived, row.requirement) : undefined} />
     <td className={`px-3 py-2.5 text-right whitespace-nowrap text-xs ${row.winner === 'app' ? 'font-semibold text-indigo-700' : row.winner === 'plant' ? 'font-semibold text-emerald-700' : 'text-slate-500'}`}>
         {winnerLabel(row.winner) ?? '—'}
     </td>
 </>;
 
-export const DeliveryHistoryTable: React.FC<{ rows: CompleteDeliveryDay[]; label: string }> = ({ rows, label }) => (
+export const DeliveryHistoryTable: React.FC<{
+    rows: CompleteDeliveryDay[]; label: string; dateLabel?: (iso: string) => string; showCalculations?: boolean;
+}> = ({ rows, label, dateLabel = formatDateGB, showCalculations }) => (
     <div className="dashboard-table-scroll max-h-[460px]" tabIndex={0} role="region" aria-label={label}>
         <table className="dashboard-table w-full text-sm text-slate-800">
             <thead className="sticky top-0 z-10 text-xs text-slate-600">
@@ -69,9 +81,9 @@ export const DeliveryHistoryTable: React.FC<{ rows: CompleteDeliveryDay[]; label
                 {rows.map(row => (
                     <tr key={row.deliveryDate}>
                         <th scope="row" className="px-3 py-2.5 text-left whitespace-nowrap">
-                            {formatDateGB(row.deliveryDate)}
+                            {dateLabel(row.deliveryDate)}
                         </th>
-                        <DeliveryCells row={row} />
+                        <DeliveryCells row={row} showCalculations={showCalculations} />
                     </tr>
                 ))}
             </tbody>

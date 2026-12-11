@@ -10,9 +10,9 @@ import type { CalculationRun, StoredData, YardBalanceRow } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { addDays } from '../services/dateUtils';
 import { fulfilmentPct, getScorecard, toIsoDate, type Scorecard } from '../services/feedbackService';
-import { DeliveryHistoryTable } from './DeliveryHistoryTable';
+import { deliveryPercent, DeliveryHistoryTable, formatDeliveryPercent, receiptVarianceFormula } from './DeliveryHistoryTable';
 import { DifferenceChart, LineKey, ReceivedChart, SERIES, type DifferenceDay, type ReceivedDay } from './DashboardCharts';
-import { InfoTip } from './InfoTip';
+import { InfoTip, TipRow, TipRows } from './InfoTip';
 
 interface Props {
     indentData: StoredData<any> | null;
@@ -26,11 +26,13 @@ interface Props {
 }
 
 const qtl = (value: number) => Math.round(value).toLocaleString('en-IN');
-const forecastQtl = (value: number) => value.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const preciseQtl = (value: number) => value.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const lakhQuintals = (value: number) => (value / 100_000).toFixed(1);
+const dailyReceiptTarget = 100_000;
 const day = (iso: string) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', {
     day: 'numeric', month: 'short', timeZone: 'UTC',
 });
+const deliveryDay = (iso: string) => `${day(iso)} ${iso.slice(2, 4)}`;
 
 const tones = {
     navy: 'bg-blue-100 text-[#003580]',
@@ -78,17 +80,37 @@ const SeasonMetric: React.FC<{
 );
 
 const AccuracyTile: React.FC<{
-    icon: LucideIcon; label: string; value: number; description: string;
-}> = ({ icon, label, value, description }) => (
+    icon: LucideIcon; label: string; value: number; receiptLabel: string; totalError: number; requirement: number;
+}> = ({ icon, label, value, receiptLabel, totalError, requirement }) => (
     <div className="dashboard-stat">
         <IconChip icon={icon} tone="navy" />
         <div className="min-w-0">
             <div className="dashboard-heading-text dashboard-stat-label">
                 <h3>{label}</h3>
-                <InfoTip title={label}><p>{description}</p></InfoTip>
+                <InfoTip title={label}>
+                    <p>For each closed day, take the absolute difference between {receiptLabel} and the requirement. Add those differences across the season.</p>
+                    <TipRows>
+                        <TipRow label="Sum of daily differences" value={`${preciseQtl(totalError)} qtl`} />
+                        <TipRow label="Total requirement" value={`${preciseQtl(requirement)} qtl`} />
+                    </TipRows>
+                    <p>100% − ({preciseQtl(totalError)} ÷ {preciseQtl(requirement)} × 100) = <strong>{value.toFixed(1)}%</strong></p>
+                </InfoTip>
             </div>
             <div className="dashboard-stat-value">{value.toFixed(1)}%</div>
         </div>
+    </div>
+);
+
+const SeasonQuantity: React.FC<{ label: string; value: number; description: string }> = ({ label, value, description }) => (
+    <div>
+        <dt className="dashboard-heading-text">
+            {label}
+            <InfoTip title={label}>
+                <p>{description}</p>
+                <p>{preciseQtl(value)} qtl ÷ 1,00,000 = <strong>{lakhQuintals(value)} LQ</strong></p>
+            </InfoTip>
+        </dt>
+        <dd>{lakhQuintals(value)}</dd>
     </div>
 );
 
@@ -97,13 +119,6 @@ const SeasonAccuracy: React.FC<{
 }> = ({ totals, first, last }) => {
     const plantAccuracy = fulfilmentPct(totals.plantAbsError, totals.requirement);
     const modelAccuracy = fulfilmentPct(totals.appAbsError, totals.requirement);
-    const quantities = [
-        { label: 'Required', value: totals.requirement, description: 'Cane needed by the mill.' },
-        { label: 'Plant Indent', value: totals.ordered, description: 'Cane ordered by the plant team.' },
-        { label: 'Receipt', value: totals.arrived, description: 'Recorded cane receipts for these deliveries.' },
-        { label: 'Model Indent', value: totals.appOrdered, description: 'Cane the model recommended ordering.' },
-        { label: 'Model Arrival', value: totals.appArrived, description: 'Cane expected from the model indent.' },
-    ];
     return (
         <section className="dashboard-panel dashboard-accuracy" aria-label="Accuracy, Season to Date">
             <PanelHead icon={Target} tone="navy" title="Accuracy, Season to Date" info={<>
@@ -112,26 +127,25 @@ const SeasonAccuracy: React.FC<{
             </>} />
             <div className="dashboard-stats">
                 {plantAccuracy !== null && <AccuracyTile icon={Factory} label="Plant Accuracy" value={plantAccuracy}
-                    description="Measures how closely recorded receipts met the daily requirement." />}
+                    receiptLabel="the receipt" totalError={totals.plantAbsError} requirement={totals.requirement} />}
                 {modelAccuracy !== null && <AccuracyTile icon={BrainCircuit} label="Model Accuracy" value={modelAccuracy}
-                    description="Measures how closely expected arrivals from the model indent met the daily requirement." />}
+                    receiptLabel="the model's expected receipt" totalError={totals.appAbsError} requirement={totals.requirement} />}
             </div>
             <div className="dashboard-accuracy-totals">
                 <h3>Season-to-date totals (LQ)</h3>
-                <dl className="dashboard-totals">
-                    {quantities.map(({ label, value, description }) => (
-                        <div key={label}>
-                            <dt className="dashboard-heading-text">
-                                {label}
-                                <InfoTip title={label}>
-                                    <p>{description}</p>
-                                    <p>{forecastQtl(value)} qtl. One LQ is 1,00,000 qtl.</p>
-                                </InfoTip>
-                            </dt>
-                            <dd>{lakhQuintals(value)}</dd>
-                        </div>
-                    ))}
-                </dl>
+                <div className="dashboard-totals">
+                    <dl className="dashboard-total-group">
+                        <SeasonQuantity label="Required" value={totals.requirement} description="Cane needed by the mill." />
+                    </dl>
+                    <dl className="dashboard-total-group dashboard-total-group-plant">
+                        <SeasonQuantity label="Receipt" value={totals.arrived} description="Recorded cane receipts for these deliveries." />
+                        <SeasonQuantity label="Plant Indent" value={totals.ordered} description="Cane ordered by the plant team." />
+                    </dl>
+                    <dl className="dashboard-total-group dashboard-total-group-model">
+                        <SeasonQuantity label="Model Receipt (Expected)" value={totals.appArrived} description="Cane expected from the model indent." />
+                        <SeasonQuantity label="Model Indent" value={totals.appOrdered} description="Cane the model recommended ordering." />
+                    </dl>
+                </div>
             </div>
         </section>
     );
@@ -143,10 +157,17 @@ const DeliveryDate: React.FC<{ date: string }> = ({ date }) => (
     </time>
 );
 
-const DeliveryValue: React.FC<{ label: string; value: number; format?: typeof qtl }> = ({ label, value, format = qtl }) => (
+const DeliveryValue: React.FC<{ label: string; value: number; variance?: { title: string; requirement: number } }> = ({ label, value, variance }) => (
     <div>
         <dt>{label}</dt>
-        <dd>{format(value)}<span className="dashboard-unit">qtl</span></dd>
+        <dd>{qtl(value)}<span className="dashboard-unit">qtl</span></dd>
+        {variance && <dd className="dashboard-receipt-variance">
+            <span>Variance <strong>{formatDeliveryPercent(deliveryPercent(value - variance.requirement, variance.requirement))}</strong></span>
+            <InfoTip title={variance.title}>
+                <p>(Receipt − Requirement) ÷ Requirement × 100</p>
+                <p>{receiptVarianceFormula(value, variance.requirement)}</p>
+            </InfoTip>
+        </dd>}
     </div>
 );
 
@@ -168,13 +189,13 @@ const PredictedIndent: React.FC<{ run?: CalculationRun; onViewRun: (id: string) 
                 right={delivery && <DeliveryDate date={delivery} />} />
             {run && typeof total === 'number' && Number.isFinite(total) ? <>
                 <div className="dashboard-forecast-amount">
-                    <div className="dashboard-indent-value">{forecastQtl(total)}<span className="dashboard-unit">qtl</span></div>
+                    <div className="dashboard-indent-value">{qtl(total)}<span className="dashboard-unit">qtl</span></div>
                     {placed && <span className="dashboard-forecast-save">Decision {day(placed)}</span>}
                 </div>
                 {rows.length > 0 && (
                     <dl className="dashboard-delivery-meta dashboard-forecast-meta">
-                        <DeliveryValue label="Gate" value={gate} format={forecastQtl} />
-                        <DeliveryValue label="Centres" value={total - gate} format={forecastQtl} />
+                        <DeliveryValue label="Gate" value={gate} />
+                        <DeliveryValue label="Centres" value={total - gate} />
                         {Number.isFinite(required) && <DeliveryValue label="Requirement" value={required!} />}
                     </dl>
                 )}
@@ -192,8 +213,10 @@ const ClosedDelivery: React.FC<{ delivery?: CompleteDeliveryDay; status: string 
             right={delivery && <DeliveryDate date={delivery.deliveryDate} />} />
         {delivery ? <>
             <dl className="dashboard-delivery-receipts">
-                <DeliveryValue label="Receipt" value={delivery.arrived} />
-                <DeliveryValue label="Model receipt (expected)" value={delivery.appArrived} />
+                <DeliveryValue label="Receipt" value={delivery.arrived}
+                    variance={{ title: 'Plant receipt variance', requirement: delivery.requirement }} />
+                <DeliveryValue label="Model receipt (expected)" value={delivery.appArrived}
+                    variance={{ title: 'Model receipt variance', requirement: delivery.requirement }} />
             </dl>
             <dl className="dashboard-delivery-meta">
                 <DeliveryValue label="Requirement" value={delivery.requirement} />
@@ -292,8 +315,7 @@ export const DashboardSummary: React.FC<Props> = ({
         <div className="dashboard-content">
             <section className="dashboard-hero" aria-labelledby="dashboard-title">
                 <div className="min-w-0">
-                    {purchases && <div className="dashboard-date"><CalendarDays size={16} aria-hidden="true" />Receipts through {day(purchases.through)}</div>}
-                    <h1 id="dashboard-title">Cane operations</h1>
+                    <h1 id="dashboard-title">Cane Indenting</h1>
                     {actions && <div className="dashboard-actions">{actions}</div>}
                 </div>
             </section>
@@ -324,9 +346,12 @@ export const DashboardSummary: React.FC<Props> = ({
                     <div className="dashboard-charts">
                         {receiptDays.length > 0 && (
                             <section className="dashboard-panel min-w-0 p-5 sm:p-6">
-                                <PanelHead icon={ChartColumn} tone="blue" title="Cane received per day" />
+                                <PanelHead icon={ChartColumn} tone="blue" title="Cane received per day"
+                                    right={<span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                                        <LineKey color="#334155" dashed /> {qtl(dailyReceiptTarget)} qtl target
+                                    </span>} />
                                 <div className="mt-4">
-                                    <ReceivedChart days={receiptDays} target={null} qtl={qtl} dayLabel={day} />
+                                    <ReceivedChart days={receiptDays} target={dailyReceiptTarget} qtl={qtl} dayLabel={day} />
                                 </div>
                             </section>
                         )}
@@ -346,12 +371,13 @@ export const DashboardSummary: React.FC<Props> = ({
 
                     <section className="dashboard-panel min-w-0 p-5 sm:p-6">
                         <PanelHead icon={CalendarDays} tone="slate" title="Closed deliveries"
-                            sub={`Through ${day(latest.deliveryDate)} · qtl`}
+                            sub="Season to date"
                             right={<button onClick={onOpenScorecard} className="dashboard-link">
                                 Full scorecard <ArrowRight size={15} aria-hidden="true" />
                             </button>} />
                         <div className="mt-4">
-                            <DeliveryHistoryTable rows={completed} label="Closed delivery history" />
+                            <DeliveryHistoryTable rows={completed.slice(0, 7)} label="Closed delivery history"
+                                dateLabel={deliveryDay} showCalculations />
                         </div>
                     </section>
                 </>}
