@@ -234,19 +234,10 @@ export const DashboardSummary: React.FC<Props> = (props) => {
             if (k > lastPurchase) lastPurchase = k;
             if (!firstPurchase || k < firstPurchase) firstPurchase = k;
         }
-        const indentByDay = new Map<string, number>();
-        const indentCentres = new Map<string, Set<string>>();
         let lastIndent = '';
         for (const r of indentData?.data ?? []) {
             const k = isoOf(pick(r, ['Indent Date']));
-            if (!k) continue;
-            const q = qtyOf(r);
-            indentByDay.set(k, (indentByDay.get(k) || 0) + q);
-            if (q > 0) {
-                if (!indentCentres.has(k)) indentCentres.set(k, new Set());
-                indentCentres.get(k)!.add(String(pick(r, ['Code']) ?? '').trim());
-            }
-            if (k > lastIndent) lastIndent = k;
+            if (k && k > lastIndent) lastIndent = k;
         }
         let yard: { date: string; gate: number; centre: number } | null = null;
         for (const r of yardBalanceData?.data ?? []) {
@@ -258,7 +249,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                 centre: parseFloat(String(pick(r, ['Centre', 'Center']) ?? '')) || 0,
             };
         }
-        return { receivedByDay, lastPurchase, firstPurchase, indentByDay, indentCentres, lastIndent, yard };
+        return { receivedByDay, lastPurchase, firstPurchase, lastIndent, yard };
     }, [purchaseData, indentData, yardBalanceData, yesterdayIso]);
 
     const missing = [
@@ -286,30 +277,9 @@ export const DashboardSummary: React.FC<Props> = (props) => {
             if (r.mlMaturity && r.mlMaturity > 0) expected += ind * r.mlMaturity; else allRated = false;
         }
         const target = Number(run.results.effectiveRequirement) || 0;
-        const plant = files.indentByDay.get(forIso) ?? 0;
-        // A day's indent can be read before every centre's is in: a file
-        // exported mid-day, or slips still being issued. Count the centres and
-        // compare with the usual number over the week before; well short of
-        // it, the total is not final yet and is not shown as if it were.
-        const centresThatDay = files.indentCentres.get(forIso)?.size ?? 0;
-        const usual = (() => {
-            const counts: number[] = [];
-            for (let i = 1; i <= 7; i++) {
-                const n = files.indentCentres.get(addDaysIso(forIso, -i))?.size ?? 0;
-                if (n > 0) counts.push(n);
-            }
-            if (counts.length === 0) return 0;
-            counts.sort((a, b) => a - b);
-            return counts[Math.floor(counts.length / 2)];
-        })();
         return {
             runIso, forIso, lag, total, gate, centres: total - gate, required, target,
-            // The delivery day has not passed: this is the indent to act on.
-            current: forIso >= todayIso,
             expected: allRated && total > 0 ? expected : null,
-            plant: plant > 0 ? plant : null,
-            plantComplete: usual === 0 || centresThatDay >= 0.9 * usual,
-            centresThatDay, usualCentres: usual,
             stock: {
                 gateStd: Number(run.inputs.standardStockGate) || 0,
                 gateNow: Number(run.inputs.availableStockGate) || 0,
@@ -319,7 +289,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
             dailyRequirement: Number(run.inputs.totalDailyRequirement) || 0,
             capacity: Number(run.inputs.plantCapacity) || 100,
         };
-    }, [run, files.indentByDay, files.indentCentres, props.deliveryLagDays, todayIso]);
+    }, [run, props.deliveryLagDays]);
 
     // The run's detail arrives a moment after the list. Wait for it rather than
     // print zeros, and say so if it never comes.
@@ -335,12 +305,9 @@ export const DashboardSummary: React.FC<Props> = (props) => {
     const newestUpload = Math.max(0, ...[bondingData, indentData, purchaseData, yardBalanceData]
         .map(f => (f?.lastUpdated ? new Date(f.lastUpdated).getTime() : 0))
         .filter(Number.isFinite));
-    const runNote = !run || !latest || !latest.current ? null
-        : newestUpload > run.timestamp + 60_000
-            ? `Newer data was uploaded on ${when(newestUpload)}, after this calculation was made, so these numbers do not include it.`
-            : latest.runIso < todayIso
-                ? `No calculation since ${day(latest.runIso)}.`
-                : null;
+    // How fresh the calculation is, said once, beside its title.
+    const filesAfterRun = !!run && newestUpload > run.timestamp + 60_000;
+    const runOld = !!latest && latest.runIso < todayIso;
 
     // ── Season and cane received ──
     const season = useMemo(() => {
@@ -434,11 +401,27 @@ export const DashboardSummary: React.FC<Props> = (props) => {
 
             {/* ── Latest indent ── */}
             <Card
-                title={latest?.current ? `Latest indent, for ${day(latest.forIso)}` : 'Latest indent'}
-                info={latest?.current ? <>
+                title={latest ? `Latest indent, for ${day(latest.forIso)}` : 'Latest indent'}
+                info={latest ? <>
                     <p>The newest calculation, for cane wanted on {day(latest.forIso)}. The indent for it is placed on {day(latest.runIso)}, {latest.lag} days before.</p>
-                    <p>Calculated {when(run!.timestamp)}.</p>
-                </> : <p>The indent the app works out each morning, for cane wanted three days later. It appears here once the plant team runs the calculation.</p>}
+                    <p>The plant team runs the calculation each morning; this shows the newest one.</p>
+                </> : <p>The indent the app works out each morning, for cane wanted three days later.</p>}
+                sub={latest && run && (runOld || filesAfterRun
+                    ? <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium">
+                            <AlertTriangle size={12} aria-hidden="true" />
+                            {runOld ? `Calculated ${day(latest.runIso)}, not updated since` : 'Newer data uploaded after this calculation'}
+                        </span>
+                        <InfoTip title="Calculation date">
+                            <TipRows>
+                                <TipRow label="Calculated" value={when(run.timestamp)} />
+                                {newestUpload > 0 && <TipRow label="Data last uploaded" value={when(newestUpload)} />}
+                            </TipRows>
+                            {runOld && <p>No calculation has been made since {day(latest.runIso)}, so there is no indent for a later day yet.</p>}
+                            {filesAfterRun && <p>Data uploaded after the calculation is not included in these numbers.</p>}
+                        </InfoTip>
+                    </span>
+                    : `Calculated today, ${new Date(run.timestamp).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`)}
                 right={latest && (
                     <button onClick={() => onViewRun(run!.id)}
                         className="inline-flex items-center gap-1 text-sm font-semibold text-[#003580] hover:underline">
@@ -462,20 +445,9 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                         : <p className="flex items-center gap-2 text-sm text-slate-500"><Loader2 size={16} className="animate-spin" /> Loading…</p>
                 ) : !latest ? (
                     <Muted>The latest calculation has no date, so it cannot be shown.</Muted>
-                ) : !latest.current ? (
-                    <div className="space-y-3">
-                        <p className="text-base font-medium text-slate-800">No calculation for today yet.</p>
-                        <Muted>The last one was made on {day(latest.runIso)}, for cane wanted on {day(latest.forIso)}. Open it with Centre-wise, or from History.</Muted>
-                        {canCalculate && (
-                            <button onClick={onGoToCalculator}
-                                className="px-4 py-2 rounded-lg bg-[#003580] text-white text-sm font-semibold hover:bg-[#002a66]">
-                                Go to Calculator
-                            </button>
-                        )}
-                    </div>
                 ) : (
                     <div className="space-y-4">
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <div className="flex flex-wrap gap-x-24 gap-y-6">
                             <Figure
                                 hero
                                 label="ML Predicted Indent"
@@ -513,39 +485,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                     <p>Yard adjustment = standard stock − cane in the yard. Gate: {qtl(latest.stock.gateStd)} − {qtl(latest.stock.gateNow)}. Centres: {qtl(latest.stock.centreStd)} − {qtl(latest.stock.centreNow)}.</p>
                                 </>}
                             />
-                            {latest.plant !== null && !latest.plantComplete ? (
-                                <Figure
-                                    label="Plant Indent"
-                                    value={<span className="text-xl font-medium text-slate-500">Still coming in</span>}
-                                    info={<p>The indent file has indents from {latest.centresThatDay} centres for {day(latest.forIso)}, against {latest.usualCentres} on a usual day, so the total is not final yet. It shows here once the rest are in.</p>}
-                                />
-                            ) : latest.plant !== null ? (
-                                <Figure
-                                    label="Plant Indent"
-                                    value={qtl(latest.plant)}
-                                    unit="qtl"
-                                    sub={Math.abs(latest.total - latest.plant) / latest.plant < 0.005
-                                        ? 'Same as ML Predicted'
-                                        : `ML Predicted is ${pct(Math.abs(latest.total - latest.plant) / latest.plant * 100)} ${latest.total < latest.plant ? 'lower' : 'higher'}`}
-                                    info={<>
-                                        <p>Indent placed by the plant team for {day(latest.forIso)}, gate and all centres{indentData?.lastUpdated ? `, from the indent file uploaded ${when(indentData.lastUpdated)}` : ''}.</p>
-                                        {!pad && <p>Counted from indent slips. Slips that go unused are cancelled later, so this can come down a little.</p>}
-                                        <TipRows>
-                                            <TipRow label="Plant Indent" value={qtl(latest.plant)} />
-                                            <TipRow label="ML Predicted Indent" value={qtl(latest.total)} />
-                                            <TipRow label="Difference" value={`${signedQtl(latest.total - latest.plant)} (${signedPct(latest.total - latest.plant, latest.plant)})`} total />
-                                        </TipRows>
-                                    </>}
-                                />
-                            ) : (
-                                <Figure
-                                    label="Plant Indent"
-                                    value={<span className="text-xl font-medium text-slate-500">Not placed yet</span>}
-                                    info={<p>The indent file has no indent for {day(latest.forIso)} yet{files.lastIndent ? `; it has indents up to ${day(files.lastIndent)}` : ''}.</p>}
-                                />
-                            )}
                         </div>
-                        {runNote && <Note>{runNote}</Note>}
                     </div>
                 )}
             </Card>
