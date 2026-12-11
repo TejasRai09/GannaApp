@@ -61,9 +61,7 @@ export const DeliveryCells: React.FC<{ row: DeliveryFigures }> = ({ row }) => <>
 
 const dayStatus = (row: DeliveryHistoryDay) => {
     if (row.coveragePct !== null && row.coveragePct < 100) return `${Math.floor(row.coveragePct)}% of requirement compared`;
-    if (row.winner !== null) return null;
-    if (row.closed) return 'Comparison unavailable';
-    return row.arrived !== null ? 'Arrivals in progress' : 'Awaiting receipts';
+    return row.winner === null ? 'Comparison unavailable' : null;
 };
 
 export const DeliveryHistoryTable: React.FC<{ rows: DeliveryHistoryDay[]; label: string }> = ({ rows, label }) => (
@@ -86,3 +84,36 @@ export const DeliveryHistoryTable: React.FC<{ rows: DeliveryHistoryDay[]; label:
         </table>
     </div>
 );
+
+export const OpenDeliveryList: React.FC<{ rows: DeliveryHistoryDay[] }> = ({ rows }) => {
+    if (rows.length === 0) return null;
+    return (
+        <details className="dashboard-inset mt-4 px-4 py-3">
+            <summary className="cursor-pointer text-sm font-semibold text-slate-700">
+                {rows.length} open {rows.length === 1 ? 'delivery' : 'deliveries'}
+            </summary>
+            <div className="dashboard-table-scroll mt-3" tabIndex={0} role="region" aria-label="Open deliveries">
+                <table className="dashboard-table w-full text-sm">
+                    <thead className="bg-slate-50 text-xs text-slate-600">
+                        <tr>
+                            <th scope="col" className="px-3 py-2.5 text-left">Date</th>
+                            <th scope="col" className="px-3 py-2.5 text-right whitespace-nowrap">Plant Indent</th>
+                            <th scope="col" className="px-3 py-2.5 text-right whitespace-nowrap">Model Indent</th>
+                            <th scope="col" className="px-3 py-2.5 text-right whitespace-nowrap">Receipt so far</th>
+                        </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                        {rows.map(row => (
+                            <tr key={row.deliveryDate}>
+                                <th scope="row" className="px-3 py-2.5 text-left whitespace-nowrap font-semibold">{formatDateGB(row.deliveryDate)}</th>
+                                <td className="px-3 py-2.5 text-right tabular-nums">{quantity(row.ordered)}</td>
+                                <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">{row.appOrdered === null ? 'Pending run' : quantity(row.appOrdered)}</td>
+                                <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">{row.arrived === null ? 'Awaiting receipts' : quantity(row.arrived)}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    );
+};

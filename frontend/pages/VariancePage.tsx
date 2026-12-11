@@ -33,7 +33,7 @@ import {
 } from 'lucide-react';
 import { DifferenceChart, LineKey, SERIES, type DifferenceDay } from '../components/DashboardCharts';
 import { InfoTip } from '../components/InfoTip';
-import { DELIVERY_COLUMNS, DeliveryCells, DeliveryHead, DeliveryHistoryTable, deliverySheetRow } from '../components/DeliveryHistoryTable';
+import { DELIVERY_COLUMNS, DeliveryCells, DeliveryHead, DeliveryHistoryTable, OpenDeliveryList, deliverySheetRow } from '../components/DeliveryHistoryTable';
 import type { DeliveryFigures } from '../../src/domain/scorecardHistory';
 import { Header } from '../components/common/Header';
 import { useAuth } from '../context/AuthContext';
@@ -188,6 +188,8 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
         return [...by.values()].sort((x, y) => y.required - x.required);
     }, [figures, centreDate]);
 
+    const closedDeliveries = useMemo(() => (score?.historyByDay ?? []).filter(row => row.closed), [score]);
+    const openDeliveries = useMemo(() => (score?.historyByDay ?? []).filter(row => !row.closed), [score]);
     const iso = toIsoDate;
     const [downloading, setDownloading] = useState(false);
     // Whole scorecard: centre by date, day totals, and what the columns mean.
@@ -195,10 +197,10 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
         if (!score) return;
         setDownloading(true);
         try {
-            const dayRows = (score.historyByDay ?? []).map(deliverySheetRow);
             downloadXlsx(`Scorecard_${iso(from)}_to_${iso(to)}.xlsx`, [
                 { name: 'Centre wise', columns: CENTRE_COLS, rows: figures.map(centreSheetRow) },
-                { name: 'Day wise', columns: DELIVERY_COLUMNS, rows: dayRows },
+                { name: 'Day wise', columns: DELIVERY_COLUMNS, rows: closedDeliveries.map(deliverySheetRow) },
+                ...(openDeliveries.length ? [{ name: 'Open deliveries', columns: DELIVERY_COLUMNS, rows: openDeliveries.map(deliverySheetRow) }] : []),
                 { name: 'About', columns: [{ header: 'Item', kind: 'text', width: 22 }, { header: 'Value', kind: 'text', width: 90 }], rows: [
                     ['Method', 'Published forecasts and historical replays. Comparisons use centres with linked orders and receipts.'],
                     ['Period', `${iso(from)} to ${iso(to)}. Open delivery dates show the inputs available so far.`],
@@ -210,7 +212,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
         } finally {
             setDownloading(false);
         }
-    }, [score, figures, from, to]);
+    }, [score, figures, from, to, closedDeliveries, openDeliveries]);
     // The By centre table as shown: one date, or every date of the period.
     const downloadCentres = useCallback(() => {
         const pick = centreDate === 'all' ? figures : figures.filter(f => f.date === centreDate);
@@ -372,10 +374,13 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                             <span className="scorecard-panel-icon"><CalendarDays size={18} aria-hidden="true" /></span>
                             <div>
                                 <h2 id="scorecard-days" className="dashboard-panel-title">Day by day</h2>
-                                <p>Delivery history from {shortDay(iso(from))} · qtl</p>
+                                <p>{closedDeliveries.length ? `Closed deliveries through ${shortDay(closedDeliveries[0].deliveryDate)} · qtl` : 'Closed deliveries · qtl'}</p>
                             </div>
                         </div>
-                        <DeliveryHistoryTable rows={score.historyByDay} label="Day by day delivery history" />
+                        {closedDeliveries.length ? (
+                            <DeliveryHistoryTable rows={closedDeliveries} label="Day by day delivery history" />
+                        ) : <p className="dashboard-empty" role="status">No closed deliveries in this period yet.</p>}
+                        <OpenDeliveryList rows={openDeliveries} />
                     </section>
                 )}
 

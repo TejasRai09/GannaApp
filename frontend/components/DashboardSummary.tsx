@@ -485,7 +485,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
 
     const o = score?.overall;
     const scoredDays = o?.days ?? 0;
-    const daysShown = score?.historyByDay ?? [];
+    const closedDeliveries = (score?.historyByDay ?? []).filter(row => row.closed);
     const newestScored = score?.byDay?.[0]?.deliveryDate ? String(score.byDay[0].deliveryDate).slice(0, 10) : null;
     const lastComplete = files.lastPurchase ? addDaysIso(files.lastPurchase, -3) : null;
     const closedDate = lastComplete && lastComplete >= files.firstPurchase && (!season || lastComplete >= season.start)
@@ -875,18 +875,42 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                 </section>
             </div>
 
-            {/* ── Indent lifecycle, D1 to D4 ── */}
+            <section className={`${PANEL} min-w-0 p-5 sm:p-6`}>
+                <PanelHead
+                    icon={CalendarDays}
+                    tone="slate"
+                    title="Closed deliveries"
+                    sub={scoreStart && closedDeliveries.length ? `${day(scoreStart)} – ${day(closedDeliveries[0].deliveryDate)} · qtl` : 'Season history · qtl'}
+                    right={
+                        <button onClick={onOpenScorecard} className={LINK}>
+                            Full scorecard <ArrowRight size={15} aria-hidden="true" />
+                        </button>
+                    }
+                />
+                <div className="mt-4">
+                    {scoreError ? (
+                        <Muted>Could not load. Open the full scorecard to try again.</Muted>
+                    ) : !score ? (
+                        <Loading />
+                    ) : closedDeliveries.length === 0 ? (
+                        <Muted>No closed deliveries yet.</Muted>
+                    ) : (
+                        <DeliveryHistoryTable rows={closedDeliveries} label="Closed delivery history" />
+                    )}
+                </div>
+            </section>
+
             {lifecycle && lifecycle.rows.length > 0 && (
                 <section className={`${PANEL} min-w-0 p-5 sm:p-6`}>
                     <PanelHead
                         icon={Clock}
                         tone="slate"
-                        title="Indent lifecycle"
+                        title="Open deliveries"
                         sub={`Indents whose cane is still arriving, D1 to D4 · receipts up to ${day(lifecycle.last)}`}
                         info={<>
                             <p>An indent's cane comes in over four days: D1 on the delivery date, D2 the day after, then D3, then D4 and later.</p>
                             <p>Days that are in the purchase file show the cane that arrived. Later days show the cane expected.</p>
-                            <p>Once all four days are in, the indent moves to the complete days below.</p>
+                            <p>The closed deliveries table shows each indent after its four-day receipt window.</p>
                         </>}
                         right={
                             <div className="flex items-center gap-4 text-xs text-slate-600 pt-1">
@@ -913,7 +937,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                             </div>
                         }
                     />
-                    <div className="dashboard-table-scroll max-h-96 mt-4" role="region" aria-label="Indent lifecycle table" tabIndex={0}>
+                    <div className="dashboard-table-scroll max-h-96 mt-4" role="region" aria-label="Open delivery schedule" tabIndex={0}>
                         <table className="dashboard-table w-full text-sm">
                             <thead>
                                 <tr className="text-xs font-semibold text-slate-600">
@@ -1007,31 +1031,6 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                     </div>
                 </section>
             )}
-
-            <section className={`${PANEL} min-w-0 p-5 sm:p-6`}>
-                <PanelHead
-                    icon={CalendarDays}
-                    tone="slate"
-                    title="Season delivery history"
-                    sub={scoreStart ? `From ${day(scoreStart)} · qtl` : undefined}
-                    right={
-                        <button onClick={onOpenScorecard} className={LINK}>
-                            Full scorecard <ArrowRight size={15} aria-hidden="true" />
-                        </button>
-                    }
-                />
-                <div className="mt-4">
-                    {scoreError ? (
-                        <Muted>Could not load. Open the full scorecard to try again.</Muted>
-                    ) : !score ? (
-                        <Loading />
-                    ) : daysShown.length === 0 ? (
-                        <Muted>No delivery records yet.</Muted>
-                    ) : (
-                        <DeliveryHistoryTable rows={daysShown} label="Season delivery history" />
-                    )}
-                </div>
-            </section>
         </div>
     );
 };
