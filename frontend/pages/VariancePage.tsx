@@ -27,7 +27,12 @@
  * so the per-centre table is diagnostic only and says so.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, RefreshCcw, AlertTriangle, Info, Target, Download } from 'lucide-react';
+import {
+    AlertTriangle, ArrowLeft, BrainCircuit, CalendarDays, ChartLine, Download,
+    Factory, MapPin, RefreshCcw, Target, type LucideIcon,
+} from 'lucide-react';
+import { DifferenceChart, LineKey, SERIES, type DifferenceDay } from '../components/DashboardCharts';
+import { InfoTip } from '../components/InfoTip';
 import { Header } from '../components/common/Header';
 import { useAuth } from '../context/AuthContext';
 import { addDays, formatDateGB } from '../services/dateUtils';
@@ -37,6 +42,8 @@ import {
 } from '../services/feedbackService';
 import { downloadXlsx, type XlsxColumn } from '../services/xlsxWriter';
 import type { Page } from '../App';
+import './dashboard.css';
+import './variance.css';
 
 interface Props {
     onNavigate: (p: Page) => void;
@@ -50,6 +57,9 @@ const fmt = (v: number | null | undefined, dp = 0) =>
     v === null || v === undefined || !Number.isFinite(v)
         ? '—'
         : v.toLocaleString('en-IN', { maximumFractionDigits: dp });
+
+const shortDay = (iso: string) =>
+    new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 /** Signed quantity with an explicit sign, so short and over never look alike. */
 const fmtSigned = (v: number) =>
@@ -115,12 +125,6 @@ const centreSheetRow = (f: CentreFigures) => {
 };
 const predominant = (w: 'app' | 'plant' | 'tie') => (w === 'app' ? 'Model Predicted' : w === 'plant' ? 'Plant Indent' : 'Level');
 
-const Pct: React.FC<{ v: number | null; bold?: boolean }> = ({ v, bold }) => {
-    if (v === null) return <span className="text-slate-300">—</span>;
-    const tone = v >= 90 ? 'text-green-700' : v >= 75 ? 'text-amber-700' : 'text-red-600';
-    return <span className={`${tone} ${bold ? 'font-bold' : 'font-medium'}`}>{v.toFixed(1)}%</span>;
-};
-
 /**
  * Which way the miss went. Short and over cost the mill very different things —
  * a short day stops the crush, a long day piles cane in the yard to spoil — so
@@ -134,6 +138,23 @@ const Direction: React.FC<{ pct: number | null }> = ({ pct }) => {
         ? <span className="text-amber-700">overall {v}% more than required</span>
         : <span className="text-red-600">overall {v}% less than required</span>;
 };
+
+const AccuracyCard: React.FC<{
+    icon: LucideIcon; tone: 'plant' | 'model'; title: string; detail: string;
+    accuracy: number | null; bias: number | null; wins: number;
+}> = ({ icon: Icon, tone, title, detail, accuracy, bias, wins }) => (
+    <div className={`scorecard-accuracy scorecard-accuracy-${tone}`}>
+        <div className="scorecard-accuracy-heading">
+            <span className="scorecard-accuracy-icon"><Icon size={17} aria-hidden="true" /></span>
+            <h3>{title} <InfoTip title={title}><p>{detail}</p></InfoTip></h3>
+        </div>
+        <div className="scorecard-accuracy-value">{accuracy === null ? '—' : `${accuracy.toFixed(1)}%`}</div>
+        <div className="scorecard-accuracy-context">
+            {bias !== null && <span><Direction pct={bias} /></span>}
+            <span>{wins} {wins === 1 ? 'day' : 'days'} closer</span>
+        </div>
+    </div>
+);
 
 export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
     const { token } = useAuth();
@@ -243,6 +264,17 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
     const plantBias = o ? biasPct(o.plantBias, o.requirement) : null;
     const scoredDays = o?.days ?? 0;
     const cov = score?.coverage;
+    const dailyVariance = useMemo<DifferenceDay[]>(() =>
+        (score?.byDay ?? [])
+            .filter(d => d.requirement > 0)
+            .map(d => ({
+                iso: String(d.deliveryDate).slice(0, 10),
+                required: d.requirement,
+                arrived: d.arrived,
+                mlArrived: d.appArrived,
+            }))
+            .sort((a, b) => a.iso.localeCompare(b.iso)),
+    [score]);
 
     const verdict = (() => {
         if (!o || scoredDays < MIN_DAYS || appAcc === null || plantAcc === null) return null;
@@ -254,118 +286,137 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
     })();
 
     return (
-        <div className="min-h-screen bg-slate-50">
-            <Header pageTitle="Variance & Scorecard" onNavigate={onNavigate} onLogout={onLogout} />
-            <main className="max-w-screen-2xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-
-                <div className="flex flex-wrap justify-between items-end gap-3">
+        <div className="dashboard-page min-h-screen">
+            <Header pageTitle="Variance & Scorecard" onNavigate={onNavigate} onLogout={onLogout} dashboard />
+            <main className="dashboard-frame dashboard-main scorecard-main">
+                <section className="scorecard-hero" aria-labelledby="scorecard-title">
                     <div>
-                        <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-                            <BarChart3 size={22} /> Variance &amp; Scorecard
-                            <span
-                                className="text-slate-300 hover:text-slate-500 cursor-help"
-                                title="Both orders are measured against the requirement. The Model Predicted Indent is scored at the delivery rate actually observed that day, so conditions affect both sides equally and only the ordering decision is left. Days before 8 Dec 2026 are a re-run of the current method on the files as they stood each morning."
-                            >
-                                <Target size={15} />
-                            </span>
-                        </h1>
-                        <p className="text-sm text-slate-500 mt-0.5">
-                            Whose indent met the requirement more closely.
-                        </p>
+                        <button type="button" onClick={() => onNavigate('dashboard')} className="scorecard-back" aria-label="Back to Dashboard">
+                            <ArrowLeft size={15} aria-hidden="true" /> Dashboard
+                        </button>
+                        <div className="scorecard-title">
+                            <h1 id="scorecard-title">Variance &amp; Scorecard</h1>
+                            <InfoTip title="How the scorecard works" onDark>
+                                <p>Both orders are measured against the mill’s cane requirement. The model indent is scored at the arrival rate observed that day.</p>
+                                <p>Days before 8 Dec 2026 use a re-run of the current method on the files available each morning.</p>
+                            </InfoTip>
+                        </div>
+                        <p>Compare plant and model indents against the mill’s cane requirement.</p>
                     </div>
-                    <div className="flex items-center gap-2">
-                        <select
-                            value={days}
-                            onChange={(e) => setDays(Number(e.target.value))}
-                            className="px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white"
-                            aria-label="Period"
-                        >
-                            <option value={7}>Last 7 days</option>
-                            <option value={30}>Last 30 days</option>
-                            <option value={90}>Last 90 days</option>
-                            <option value={365}>Whole season</option>
-                        </select>
+                    <div className="scorecard-actions">
+                        <div className="scorecard-period">
+                            <CalendarDays size={16} aria-hidden="true" />
+                            <select value={days} onChange={e => setDays(Number(e.target.value))} aria-label="Period">
+                                <option value={7}>Last 7 days</option>
+                                <option value={30}>Last 30 days</option>
+                                <option value={90}>Last 90 days</option>
+                                <option value={365}>Whole season</option>
+                            </select>
+                        </div>
                         <button
+                            type="button"
                             onClick={load}
                             disabled={loading}
-                            className="flex items-center gap-2 px-3 py-2 bg-slate-100 text-slate-700 font-semibold text-sm rounded-lg hover:bg-slate-200 disabled:opacity-50"
+                            className="dashboard-action disabled:opacity-50"
                         >
-                            <RefreshCcw size={15} className={loading ? 'animate-spin' : ''} /> Refresh
+                            <RefreshCcw size={15} aria-hidden="true" className={loading ? 'motion-safe:animate-spin' : ''} /> Refresh
                         </button>
                         <button
+                            type="button"
                             onClick={downloadExcel}
                             disabled={!score || downloading}
-                            className="flex items-center gap-2 px-3 py-2 bg-[#003580] text-white font-semibold text-sm rounded-lg hover:bg-[#002a66] disabled:opacity-50"
+                            className="dashboard-action dashboard-action-primary disabled:opacity-50"
                         >
-                            <Download size={15} /> {downloading ? 'Preparing…' : 'Download Excel'}
+                            <Download size={15} aria-hidden="true" /> {downloading ? 'Preparing…' : 'Download Excel'}
                         </button>
                     </div>
-                </div>
+                </section>
 
                 {error && (
-                    <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm">
+                    <div className="scorecard-message bg-red-50 border-red-200 text-red-800" role="alert">
                         {error}
                     </div>
                 )}
 
-                {/* The explanation belongs on hover, not down the page. */}
-                {cov && Number(cov.days_still_arriving) > 0 && (
-                    <div className="flex items-center gap-2 text-xs text-slate-500">
-                        <Info size={13} className="flex-shrink-0 text-slate-400" />
-                        <span
-                            title="Cane keeps arriving for about four days after a delivery date. A day is only comparable once that window has closed; scoring it early compares a full order against part of its cane."
-                            className="border-b border-dotted border-slate-300 cursor-help"
-                        >
-                            {cov.days_still_arriving} recent day{Number(cov.days_still_arriving) === 1 ? '' : 's'} still arriving
-                        </span>
-                    </div>
-                )}
+                <div className="scorecard-overview" aria-busy={loading}>
+                    <section className="dashboard-panel scorecard-panel" aria-labelledby="scorecard-accuracy">
+                        <div className="scorecard-panel-head">
+                            <span className="scorecard-panel-icon"><Target size={18} aria-hidden="true" /></span>
+                            <div>
+                                <h2 id="scorecard-accuracy" className="dashboard-panel-title">Indent accuracy</h2>
+                                <p>How closely each indent met the requirement</p>
+                            </div>
+                        </div>
 
-                {/* Headline */}
-                <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="p-4 rounded-lg bg-emerald-50 border border-emerald-200">
-                            <div className="text-xs font-semibold text-emerald-800 uppercase tracking-wide" title="Share of the requirement met by the cane that actually arrived against the plant indent.">Plant Indent accuracy</div>
-                            <div className="text-3xl font-bold mt-1"><Pct v={plantAcc} bold /></div>
-                            <div className="text-xs text-slate-500 mt-1"><Direction pct={plantBias} /></div>
-                            <div className="text-xs text-slate-400 mt-0.5">{o?.plantWins ?? 0} day{(o?.plantWins ?? 0) === 1 ? '' : 's'} closer</div>
+                        <div className="scorecard-accuracy-grid">
+                            <AccuracyCard
+                                icon={Factory} tone="plant" title="Plant Indent accuracy"
+                                detail="Accuracy of the cane actually received against the plant indent, measured against the mill’s requirement."
+                                accuracy={plantAcc} bias={plantBias} wins={o?.plantWins ?? 0}
+                            />
+                            <AccuracyCard
+                                icon={BrainCircuit} tone="model" title="Model Predicted accuracy"
+                                detail="Accuracy the model indent would have achieved at each centre’s actual arrival rate."
+                                accuracy={appAcc} bias={appBias} wins={o?.appWins ?? 0}
+                            />
                         </div>
-                        <div className="p-4 rounded-lg bg-indigo-50 border border-indigo-200">
-                            <div className="text-xs font-semibold text-indigo-800 uppercase tracking-wide" title="Share of the requirement that would have been met had the plant indented the Model Predicted figure, at each centre's arrival rate that day.">Model Predicted accuracy</div>
-                            <div className="text-3xl font-bold mt-1"><Pct v={appAcc} bold /></div>
-                            <div className="text-xs text-slate-500 mt-1"><Direction pct={appBias} /></div>
-                            <div className="text-xs text-slate-400 mt-0.5">{o?.appWins ?? 0} day{(o?.appWins ?? 0) === 1 ? '' : 's'} closer</div>
-                        </div>
-                    </div>
 
-                    {verdict && (
-                        <div className={`mt-5 px-4 py-3 rounded-lg text-sm font-medium border
-                            ${verdict.tone === 'indigo' ? 'bg-indigo-50 border-indigo-200 text-indigo-900'
-                              : verdict.tone === 'emerald' ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                              : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
-                            {verdict.text}
-                        </div>
-                    )}
+                        {verdict && (
+                            <div className={`scorecard-message scorecard-result scorecard-result-${verdict.tone}`}>
+                                {verdict.text}
+                            </div>
+                        )}
+                        {score && scoredDays < MIN_DAYS && (
+                            <div className="scorecard-message scorecard-result bg-amber-50 border-amber-200 text-amber-900">
+                                <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                                <span>{scoredDays === 0
+                                    ? 'No complete delivery days yet. Days appear once their indent and purchase files have been uploaded.'
+                                    : `${scoredDays} comparable day${scoredDays === 1 ? '' : 's'} so far, too few to call a result.`}
+                                </span>
+                            </div>
+                        )}
+                        {cov && Number(cov.days_still_arriving) > 0 && (
+                            <div className="scorecard-coverage">
+                                {cov.days_still_arriving} recent day{Number(cov.days_still_arriving) === 1 ? '' : 's'} still arriving
+                                <InfoTip title="Arrivals in progress"><p>A delivery day enters the comparison after its arrival window closes.</p></InfoTip>
+                            </div>
+                        )}
+                    </section>
 
-                    {scoredDays < MIN_DAYS && (
-                        <div className="flex items-start gap-2 mt-5 px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-sm">
-                            <AlertTriangle size={16} className="mt-0.5 flex-shrink-0" />
-                            <span>
-                                {scoredDays === 0
-                                    ? 'No day in this period has both an order and its arrivals yet. Rows appear here once the indent and purchase files for a delivery day have been uploaded.'
-                                    : `${scoredDays} comparable day${scoredDays === 1 ? '' : 's'} so far — too few to call a result.`}
-                            </span>
+                    <section className="dashboard-panel scorecard-panel" aria-labelledby="scorecard-variance">
+                        <div className="scorecard-panel-head">
+                            <span className="scorecard-panel-icon"><ChartLine size={18} aria-hidden="true" /></span>
+                            <div>
+                                <h2 id="scorecard-variance" className="dashboard-panel-title">Daily variance</h2>
+                                <p>Above 0% means more cane arrived than required.</p>
+                            </div>
                         </div>
-                    )}
+                        {dailyVariance.length > 0 ? <>
+                            <div className="dashboard-legend">
+                                <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.plant} />Plant Indent</span>
+                                <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.ml} dashed />Model Predicted</span>
+                            </div>
+                            <DifferenceChart days={dailyVariance} qtl={fmt} dayLabel={shortDay} />
+                        </> : (
+                            <p className="dashboard-empty mt-4" role="status">
+                                {error ? 'Daily variance could not be loaded.' : score ? 'No daily variance to plot for this period.' : 'Loading daily variance…'}
+                            </p>
+                        )}
+                    </section>
                 </div>
 
                 {/* Day by day — the unit the verdict rests on */}
                 {score && score.byDay.length > 0 && (
-                    <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
-                        <h2 className="text-lg font-bold text-slate-900 mb-1">Day by day</h2>
-                        <p className="text-xs text-slate-500 mb-3">One row per delivery date, all centres.</p>
-                        <div className="overflow-auto max-h-[460px] border rounded-lg">
-                            <table className="w-full text-sm text-left">
+                    <section className="dashboard-panel scorecard-panel" aria-labelledby="scorecard-days">
+                        <div className="scorecard-panel-head">
+                            <span className="scorecard-panel-icon"><CalendarDays size={18} aria-hidden="true" /></span>
+                            <div>
+                                <h2 id="scorecard-days" className="dashboard-panel-title">Day by day</h2>
+                                <p>Daily totals across all centres · qtl</p>
+                            </div>
+                        </div>
+                        <div className="dashboard-table-scroll scorecard-scroll max-h-[460px]" tabIndex={0} role="region" aria-labelledby="scorecard-days">
+                            <table className="dashboard-table scorecard-table w-full text-sm text-left">
                                 <thead className="text-xs text-slate-600 uppercase bg-slate-50 sticky top-0 border-b">
                                     <tr>
                                         <th className="px-3 py-2 font-semibold align-bottom">Delivery Date</th>
@@ -402,40 +453,41 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                 </tbody>
                             </table>
                         </div>
-                    </div>
+                    </section>
                 )}
 
                 {/* Per centre, for one delivery date or the whole period */}
                 {figures.length > 0 && (
-                    <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
-                        <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
-                            <div>
-                                <h2 className="text-lg font-bold text-slate-900 mb-1">By centre</h2>
-                                <p className="text-xs text-slate-500"
-                                   title="The per-centre requirement is the model's own split of the mill total, so a centre looking short may simply have been allocated differently. Useful for spotting consistent under-delivery.">
-                                    Diagnostic only — the verdict above is built on day totals.
-                                </p>
+                    <section className="dashboard-panel scorecard-panel" aria-labelledby="scorecard-centres">
+                        <div className="scorecard-centre-head">
+                            <div className="scorecard-panel-head">
+                                <span className="scorecard-panel-icon"><MapPin size={18} aria-hidden="true" /></span>
+                                <div>
+                                    <h2 id="scorecard-centres" className="dashboard-panel-title">By centre</h2>
+                                    <p>Centre-level arrivals and errors · qtl</p>
+                                </div>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="scorecard-centre-actions">
                                 <select
                                     value={centreDate}
                                     onChange={(e) => setCentreDate(e.target.value)}
-                                    className="px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white"
+                                    className="scorecard-centre-select"
                                     aria-label="Delivery date"
                                 >
                                     {centreDates.map(d => <option key={d} value={d}>{formatDateGB(d)}</option>)}
                                     <option value="all">All dates</option>
                                 </select>
                                 <button
+                                    type="button"
                                     onClick={downloadCentres}
-                                    className="flex items-center gap-2 px-3 py-2 bg-[#003580] text-white font-semibold text-sm rounded-lg hover:bg-[#002a66]"
+                                    className="scorecard-centre-download"
                                 >
-                                    <Download size={15} /> Download Excel
+                                    <Download size={15} aria-hidden="true" /> Download Excel
                                 </button>
                             </div>
                         </div>
-                        <div className="overflow-auto max-h-[420px] border rounded-lg">
-                            <table className="w-full text-sm text-left">
+                        <div className="dashboard-table-scroll scorecard-scroll max-h-[420px]" tabIndex={0} role="region" aria-labelledby="scorecard-centres">
+                            <table className="dashboard-table scorecard-table w-full text-sm text-left">
                                 <thead className="text-xs text-slate-600 uppercase bg-slate-50 sticky top-0 border-b">
                                     <tr>
                                         <th className="px-3 py-2 font-semibold align-bottom">Centre</th>
@@ -473,18 +525,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                 </tbody>
                             </table>
                         </div>
-                    </div>
-                )}
-
-                {score && score.byDay.length === 0 && !loading && (
-                    <div className="flex items-start gap-2 px-4 py-4 rounded-xl bg-white border border-slate-200 text-slate-600 text-sm">
-                        <Info size={16} className="mt-0.5 flex-shrink-0" />
-                        <span>
-                            Nothing to compare yet. A delivery day appears here once its indent and purchase
-                            files have been uploaded — normally three days after the order is placed. Nothing
-                            needs to be entered by hand.
-                        </span>
-                    </div>
+                    </section>
                 )}
             </main>
         </div>

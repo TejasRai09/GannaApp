@@ -24,7 +24,6 @@ interface DashboardProps {
     yardBalanceData: StoredData<YardBalanceRow> | null;
     calculationHistory: CalculationRun[];
     infoMessage: string | null;
-    seasonTotalDays: number;
     orgSeasonStartDate?: string | null;
     deliveryLagDays?: number;
     seasonalCrushingCapacity: number;
@@ -112,7 +111,6 @@ export const DashboardPage: React.FC<DashboardProps> = (props) => {
                         purchaseData={purchaseData}
                         yardBalanceData={yardBalanceData}
                         seasonStart={props.orgSeasonStartDate ?? null}
-                        seasonDays={props.seasonTotalDays}
                         deliveryLagDays={props.deliveryLagDays}
                         canCalculate={canCalculate}
                         actions={actions}

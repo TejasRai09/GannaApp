@@ -1002,7 +1002,7 @@ const AppContent: React.FC = () => {
             indentData={indentData} purchaseData={purchaseData} yardBalanceData={yardBalanceData}
             calculationHistory={calculationHistory}
             infoMessage={info} onGoToCalculator={navigateToCalculator} onViewHistoryItem={handleViewHistoryItem}
-            onClearAllData={handleClearAllData} seasonTotalDays={seasonTotalDays}
+            onClearAllData={handleClearAllData}
             orgSeasonStartDate={plantStartDate || null}
             deliveryLagDays={orgSettings?.deliveryLagDays}
             seasonalCrushingCapacity={seasonalCrushingCapacity}

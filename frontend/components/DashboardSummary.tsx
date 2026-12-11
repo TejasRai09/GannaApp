@@ -40,8 +40,6 @@ interface Props {
     yardBalanceData: StoredData<YardBalanceRow> | null;
     /** The season start from the organisation's settings, YYYY-MM-DD. */
     seasonStart: string | null;
-    /** Planned length of the season in days, from the organisation's settings. */
-    seasonDays?: number;
     deliveryLagDays?: number;
     canCalculate: boolean;
     /** Buttons for the top right, chosen by the page for the user's role. */
@@ -348,7 +346,6 @@ export const DashboardSummary: React.FC<Props> = (props) => {
         calculationHistory, bondingData, indentData, purchaseData, yardBalanceData,
         seasonStart, canCalculate, actions, onViewRun, onOpenScorecard, onGoToCalculator,
     } = props;
-    const seasonDays = props.seasonDays && props.seasonDays > 0 ? props.seasonDays : 0;
     const { token } = useAuth();
     const todayIso = toIsoDate(new Date());
     const yesterdayIso = addDaysIso(todayIso, -1);
@@ -625,33 +622,10 @@ export const DashboardSummary: React.FC<Props> = (props) => {
 
                 {season && (
                     <div className="dashboard-season">
-                        <div className="flex items-center justify-between gap-2">
-                            <Label text="Season progress" onDark info={<>
-                                <p>The season starts on {day(season.start)}{seasonDays > 0 ? ` and is planned for ${seasonDays} days` : ''}.</p>
-                                {season.seasonDay > 0 && <p>Today, {day(todayIso)}, is day {season.seasonDay}.</p>}
-                            </>} />
-                            {seasonDays > 0 && season.seasonDay > 0 && (
-                                <span className="dashboard-progress-percent">{Math.min(100, Math.round(season.seasonDay / seasonDays * 100))}%</span>
-                            )}
-                        </div>
+                        <Label text="Season to date" onDark info={<p>Season days are counted from the start date.</p>} />
                         <div className="dashboard-season-day">
-                            {season.seasonDay > 0 ? <>Day {season.seasonDay}{seasonDays > 0 && <span> of {seasonDays}</span>}</> : `Starts ${day(season.start)}`}
+                            {season.seasonDay > 0 ? `Day ${season.seasonDay}` : `Starts ${day(season.start)}`}
                         </div>
-                        {seasonDays > 0 && season.seasonDay > 0 && (
-                            <div
-                                className="dashboard-progress"
-                                role="progressbar"
-                                aria-label="Season progress"
-                                aria-valuemin={0}
-                                aria-valuemax={seasonDays}
-                                aria-valuenow={Math.min(season.seasonDay, seasonDays)}
-                            >
-                                <div
-                                    className="dashboard-progress-fill"
-                                    style={{ width: `${Math.min(100, (season.seasonDay / seasonDays) * 100)}%` }}
-                                />
-                            </div>
-                        )}
                         {season.seasonDay > 0 && <p className="mt-2 text-xs font-medium text-blue-100">Started {day(season.start)}</p>}
                     </div>
                 )}

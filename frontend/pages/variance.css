@@ -1,0 +1,249 @@
+.scorecard-main,
+.scorecard-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 18px;
+}
+
+.scorecard-hero {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 20px;
+    padding: 25px 28px 27px;
+    border: 1px solid #254356;
+    border-radius: 18px;
+    background:
+        linear-gradient(100deg, #12283c 40%, rgb(18 40 60 / 28%) 100%),
+        repeating-linear-gradient(120deg, transparent 0 23px, rgb(170 234 212 / 9%) 23px 24px),
+        linear-gradient(135deg, #12283c, #234e53);
+    color: #fff;
+    box-shadow: 0 8px 22px rgb(19 42 61 / 10%);
+}
+
+.scorecard-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0;
+    color: #b4ebd1;
+    font-size: 13px;
+    font-weight: 650;
+}
+
+.scorecard-back:hover { text-decoration: underline; text-underline-offset: 3px; }
+.scorecard-back:focus-visible { outline: 2px solid #b4ebd1; outline-offset: 4px; }
+
+.scorecard-title {
+    display: flex;
+    align-items: baseline;
+    gap: 9px;
+    margin-top: 7px;
+}
+
+.scorecard-title h1 {
+    min-width: 0;
+    font-size: clamp(1.65rem, 3.3vw, 2.65rem);
+    font-weight: 750;
+    letter-spacing: -.04em;
+    line-height: 1.08;
+}
+
+.scorecard-hero p {
+    margin-top: 8px;
+    color: #d4e3ed;
+    font-size: 14px;
+}
+
+.scorecard-actions,
+.scorecard-centre-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.scorecard-actions .dashboard-action { min-height: 40px; }
+.scorecard-period { position: relative; min-width: 144px; }
+.scorecard-period > svg { position: absolute; inset: 12px auto auto 10px; pointer-events: none; color: #b4ebd1; }
+
+.scorecard-period select {
+    width: 100%;
+    min-height: 40px;
+    padding: 6px 10px 6px 32px;
+    border: 1px solid rgb(222 239 250 / 32%);
+    border-radius: 9px;
+    background: rgb(255 255 255 / 9%);
+    color: white;
+    color-scheme: dark;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.scorecard-period option { background: #162d40; color: #fff; }
+.scorecard-period select:focus-visible { outline: 2px solid #b4ebd1; outline-offset: 3px; }
+
+.scorecard-overview { align-items: stretch; }
+.scorecard-panel { min-width: 0; padding: clamp(16px, 2vw, 24px); }
+
+.scorecard-panel-head {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+}
+
+.scorecard-panel-head p {
+    margin-top: 2px;
+    color: var(--dashboard-muted);
+    font-size: 13px;
+}
+
+.scorecard-panel-icon,
+.scorecard-accuracy-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 39px;
+    height: 39px;
+    border-radius: 11px;
+    background: #eaf1fc;
+    color: #2159a6;
+}
+
+.scorecard-accuracy-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    margin-top: 16px;
+}
+
+.scorecard-accuracy {
+    min-width: 0;
+    padding: 15px;
+    border: 1px solid var(--accuracy-border);
+    border-radius: 13px;
+    background: var(--accuracy-bg);
+}
+
+.scorecard-accuracy-plant {
+    --accuracy-bg: #f0f9f5;
+    --accuracy-border: #d5ebe0;
+    --accuracy-chip: #d5f0e4;
+    --accuracy-ink: #13624e;
+}
+
+.scorecard-accuracy-model {
+    --accuracy-bg: #f4f3ff;
+    --accuracy-border: #e6e1fa;
+    --accuracy-chip: #e8e3fc;
+    --accuracy-ink: #5144a1;
+}
+
+.scorecard-accuracy-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.scorecard-accuracy-heading h3 { color: var(--accuracy-ink); font-size: 13px; font-weight: 720; line-height: 1.3; }
+.scorecard-accuracy-icon { width: 32px; height: 32px; border-radius: 9px; background: var(--accuracy-chip); color: var(--accuracy-ink); }
+
+.scorecard-accuracy-value {
+    margin-top: 9px;
+    color: var(--accuracy-ink);
+    font-size: clamp(2rem, 3.9vw, 3rem);
+    font-weight: 750;
+    line-height: 1;
+    letter-spacing: -.045em;
+    font-variant-numeric: tabular-nums;
+}
+
+.scorecard-accuracy-context {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 14px;
+    row-gap: 3px;
+    margin-top: 9px;
+    color: var(--dashboard-muted);
+    font-size: 12px;
+}
+
+.scorecard-message {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 11px 13px;
+    border-width: 1px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 580;
+    line-height: 1.5;
+}
+
+.scorecard-result { margin-top: 13px; }
+.scorecard-result-slate { background: #f4f7fb; border-color: #e4ebf4; color: #2f4661; }
+.scorecard-result-indigo { background: #f4f3ff; border-color: #e6e1fa; color: #433487; }
+.scorecard-result-emerald { background: #f0f9f5; border-color: #d5ebe0; color: #135640; }
+
+.scorecard-coverage {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 13px;
+    color: var(--dashboard-muted);
+    font-size: 12px;
+}
+
+.scorecard-centre-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 13px;
+}
+
+.scorecard-centre-select,
+.scorecard-centre-download {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 38px;
+    padding: 6px 11px;
+    border: 1px solid #d6e4f4;
+    border-radius: 9px;
+    background: #f3f8ff;
+    color: #2159a6;
+    font-size: 13px;
+    font-weight: 650;
+}
+
+.scorecard-centre-select { background: #fff; color: var(--dashboard-ink); }
+.scorecard-centre-download:hover { background: #eaf3ff; }
+.scorecard-centre-actions :focus-visible { outline: 2px solid #2159a6; outline-offset: 2px; }
+
+.scorecard-scroll { margin-top: 15px; }
+.scorecard-table { min-width: 850px; font-variant-numeric: tabular-nums; }
+.scorecard-table th { line-height: 1.25; }
+.scorecard-table th:first-child,
+.scorecard-table td:first-child { position: sticky; left: 0; }
+.scorecard-table th:first-child { background: #f8fafc; }
+.scorecard-table td:first-child { background: #fff; }
+.scorecard-table tbody tr:nth-child(even) td:first-child { background: #f8fafc; }
+.scorecard-table tbody tr:hover td:first-child { background: #eef5fd; }
+
+@media (min-width: 600px) {
+    .scorecard-accuracy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1040px) {
+    .scorecard-overview { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+}
+
+@media (max-width: 460px) {
+    .scorecard-hero { padding: 17px 16px 20px; gap: 13px; }
+    .scorecard-actions { display: grid; width: 100%; grid-template-columns: 1fr 1fr; }
+    .scorecard-period { grid-column: 1 / -1; }
+    .scorecard-actions .dashboard-action { min-width: 0; padding-inline: 8px; white-space: nowrap; }
+}
