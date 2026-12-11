@@ -6,6 +6,16 @@ const dayTime = (date: string) => Date.parse(`${date}T00:00:00Z`);
 export const shiftDeliveryDate = (date: string, days: number) =>
   new Date(dayTime(date) + days * DAY_MS).toISOString().slice(0, 10);
 
+export function datedYardStock(rows: object[]) {
+  const dates = new Set<string>();
+  for (const row of rows) {
+    const date = parseBusinessDay(recordField(row, 'Date'));
+    if (date && parseQuintals(recordField(row, 'Gate')) !== null
+        && parseQuintals(recordField(row, 'Centre', 'Center')) !== null) dates.add(date);
+  }
+  return dates;
+}
+
 interface ArrivalDay {
   received: number;
   expected: number | null;

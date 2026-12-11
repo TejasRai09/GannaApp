@@ -11,7 +11,16 @@ const { outputFiles } = buildSync({
 const engine = { exports: {} };
 new Function('module', 'exports', outputFiles[0].text)(engine, engine.exports);
 const { calculateIndentRun, calculateRecommendedIndents } = engine.exports;
-const { summarizeDeliveryReceipts } = require('../dist/domain/deliveryReceipts');
+const { datedYardStock, summarizeDeliveryReceipts } = require('../dist/domain/deliveryReceipts');
+
+test('yard stock needs both dated readings, including a valid recorded zero', () => {
+    assert.deepEqual([...datedYardStock([
+        { Date: '10.12.26', Gate: 0, 'Center': '12,561' },
+        { Date: '11.12.26', Gate: '', Centre: '', Total: 0 },
+        { Date: '12.12.26', Gate: 0, Centre: null },
+        { Date: '13.12.26', Gate: 0, Centre: 0 },
+    ])], ['2026-12-10', '2026-12-13']);
+});
 
 test('purchase-date totals and D1–D4 receipts use their own dates and exclude incomplete purchase days', () => {
     const received = (day, delivery, quantity) => ({

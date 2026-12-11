@@ -12,6 +12,7 @@ import { addDays } from '../services/dateUtils';
 import { fulfilmentPct, getScorecard, toIsoDate, type Scorecard } from '../services/feedbackService';
 import { DeliveryHistoryTable } from './DeliveryHistoryTable';
 import { DifferenceChart, LineKey, ReceivedChart, SERIES, type DifferenceDay, type ReceivedDay } from './DashboardCharts';
+import { InfoTip } from './InfoTip';
 
 interface Props {
     indentData: StoredData<any> | null;
@@ -26,6 +27,7 @@ interface Props {
 
 const qtl = (value: number) => Math.round(value).toLocaleString('en-IN');
 const forecastQtl = (value: number) => value.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const lakhQuintals = (value: number) => (value / 100_000).toFixed(1);
 const day = (iso: string) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', {
     day: 'numeric', month: 'short', timeZone: 'UTC',
 });
@@ -39,19 +41,22 @@ const tones = {
 };
 
 const IconChip: React.FC<{ icon: LucideIcon; tone: keyof typeof tones }> = ({ icon: Icon, tone }) => (
-    <span className={`inline-flex items-center justify-center size-10 rounded-xl shrink-0 ${tones[tone]}`}>
+    <span className={`dashboard-icon-chip inline-flex items-center justify-center size-10 rounded-xl shrink-0 ${tones[tone]}`}>
         <Icon size={18} aria-hidden="true" />
     </span>
 );
 
 const PanelHead: React.FC<{
-    icon: LucideIcon; tone: keyof typeof tones; title: string; sub?: string; right?: React.ReactNode;
-}> = ({ icon, tone, title, sub, right }) => (
+    icon: LucideIcon; tone: keyof typeof tones; title: string; sub?: string; info?: React.ReactNode; right?: React.ReactNode;
+}> = ({ icon, tone, title, sub, info, right }) => (
     <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
             <IconChip icon={icon} tone={tone} />
             <div>
-                <h2 className="dashboard-panel-title">{title}</h2>
+                <div className="dashboard-heading-text">
+                    <h2 className="dashboard-panel-title">{title}</h2>
+                    {info && <InfoTip title={title}>{info}</InfoTip>}
+                </div>
                 {sub && <p className="mt-0.5 text-sm text-slate-600">{sub}</p>}
             </div>
         </div>
@@ -73,14 +78,64 @@ const SeasonMetric: React.FC<{
 );
 
 const AccuracyTile: React.FC<{
-    icon: LucideIcon; tone: 'plant' | 'model'; label: string; value: number;
-}> = ({ icon, tone, label, value }) => (
-    <div className={`dashboard-stat dashboard-stat-${tone === 'model' ? 'ml' : tone}`}>
-        <IconChip icon={icon} tone={tone} />
-        <div className="dashboard-stat-label">{label}</div>
-        <div className="dashboard-stat-value">{value.toFixed(1)}%</div>
+    icon: LucideIcon; label: string; value: number; description: string;
+}> = ({ icon, label, value, description }) => (
+    <div className="dashboard-stat">
+        <IconChip icon={icon} tone="navy" />
+        <div className="min-w-0">
+            <div className="dashboard-heading-text dashboard-stat-label">
+                <h3>{label}</h3>
+                <InfoTip title={label}><p>{description}</p></InfoTip>
+            </div>
+            <div className="dashboard-stat-value">{value.toFixed(1)}%</div>
+        </div>
     </div>
 );
+
+const SeasonAccuracy: React.FC<{
+    totals: Scorecard['overall']; first: string; last: string;
+}> = ({ totals, first, last }) => {
+    const plantAccuracy = fulfilmentPct(totals.plantAbsError, totals.requirement);
+    const modelAccuracy = fulfilmentPct(totals.appAbsError, totals.requirement);
+    const quantities = [
+        { label: 'Required', value: totals.requirement, description: 'Cane needed by the mill.' },
+        { label: 'Plant Indent', value: totals.ordered, description: 'Cane ordered by the plant team.' },
+        { label: 'Receipt', value: totals.arrived, description: 'Recorded cane receipts for these deliveries.' },
+        { label: 'Model Indent', value: totals.appOrdered, description: 'Cane the model recommended ordering.' },
+        { label: 'Model Arrival', value: totals.appArrived, description: 'Cane expected from the model indent.' },
+    ];
+    return (
+        <section className="dashboard-panel dashboard-accuracy" aria-label="Accuracy, Season to Date">
+            <PanelHead icon={Target} tone="navy" title="Accuracy, Season to Date" info={<>
+                <p>{totals.days} closed delivery days, {day(first)} to {day(last)}.</p>
+                <p>Accuracy starts at 100% and subtracts the sum of daily shortfalls and excesses as a share of the total requirement.</p>
+            </>} />
+            <div className="dashboard-stats">
+                {plantAccuracy !== null && <AccuracyTile icon={Factory} label="Plant Accuracy" value={plantAccuracy}
+                    description="Measures how closely recorded receipts met the daily requirement." />}
+                {modelAccuracy !== null && <AccuracyTile icon={BrainCircuit} label="Model Accuracy" value={modelAccuracy}
+                    description="Measures how closely expected arrivals from the model indent met the daily requirement." />}
+            </div>
+            <div className="dashboard-accuracy-totals">
+                <h3>Season-to-date totals (LQ)</h3>
+                <dl className="dashboard-totals">
+                    {quantities.map(({ label, value, description }) => (
+                        <div key={label}>
+                            <dt className="dashboard-heading-text">
+                                {label}
+                                <InfoTip title={label}>
+                                    <p>{description}</p>
+                                    <p>{forecastQtl(value)} qtl. One LQ is 1,00,000 qtl.</p>
+                                </InfoTip>
+                            </dt>
+                            <dd>{lakhQuintals(value)}</dd>
+                        </div>
+                    ))}
+                </dl>
+            </div>
+        </section>
+    );
+};
 
 const DeliveryDate: React.FC<{ date: string }> = ({ date }) => (
     <time dateTime={date} className="dashboard-closed-date">
@@ -114,7 +169,7 @@ const PredictedIndent: React.FC<{ run?: CalculationRun; onViewRun: (id: string) 
             {run && typeof total === 'number' && Number.isFinite(total) ? <>
                 <div className="dashboard-forecast-amount">
                     <div className="dashboard-indent-value">{forecastQtl(total)}<span className="dashboard-unit">qtl</span></div>
-                    {placed && <span className="dashboard-forecast-save">Saved {day(placed)}</span>}
+                    {placed && <span className="dashboard-forecast-save">Decision {day(placed)}</span>}
                 </div>
                 {rows.length > 0 && (
                     <dl className="dashboard-delivery-meta dashboard-forecast-meta">
@@ -137,7 +192,7 @@ const ClosedDelivery: React.FC<{ delivery?: CompleteDeliveryDay; status: string 
             right={delivery && <DeliveryDate date={delivery.deliveryDate} />} />
         {delivery ? <>
             <dl className="dashboard-delivery-receipts">
-                <DeliveryValue label="Actual receipt" value={delivery.arrived} />
+                <DeliveryValue label="Receipt" value={delivery.arrived} />
                 <DeliveryValue label="Model receipt (expected)" value={delivery.appArrived} />
             </dl>
             <dl className="dashboard-delivery-meta">
@@ -158,7 +213,7 @@ const arrivalHeadings = [
 
 const ArrivalTimeline: React.FC<{ rows: ReturnType<typeof summarizeDeliveryReceipts>['rows'] }> = ({ rows }) => (
     <section className="dashboard-panel min-w-0 p-5 sm:p-6" aria-label="D1–D4 arrivals">
-        <PanelHead icon={Clock} tone="blue" title="D1–D4 arrivals" sub="Quintals by delivery date"
+        <PanelHead icon={Clock} tone="blue" title="Indent lifecycle"
             right={<div className="dashboard-arrival-key">
                 <span>Received</span><span>Expected</span>
             </div>} />
@@ -167,7 +222,7 @@ const ArrivalTimeline: React.FC<{ rows: ReturnType<typeof summarizeDeliveryRecei
                 <thead>
                     <tr>
                         <th scope="col">Delivery date</th>
-                        <th scope="col">Plant indent</th>
+                        <th scope="col">Plant Indent</th>
                         <th scope="col">Received so far</th>
                         {arrivalHeadings.map(([label, subtitle]) => <th scope="col" key={label}>
                             {label}<small>{subtitle}</small>
@@ -228,8 +283,7 @@ export const DashboardSummary: React.FC<Props> = ({
     const showYard = yardGate !== null && yardCentre !== null;
 
     const totals = score?.overall;
-    const plantAccuracy = totals ? fulfilmentPct(totals.plantAbsError, totals.requirement) : null;
-    const modelAccuracy = totals ? fulfilmentPct(totals.appAbsError, totals.requirement) : null;
+    const modelWins = completed.filter(row => row.winner === 'app').length;
     const differences: DifferenceDay[] = [...completed].reverse().map(row => ({
         iso: row.deliveryDate, required: row.requirement, arrived: row.arrived, mlArrived: row.appArrived,
     }));
@@ -265,47 +319,27 @@ export const DashboardSummary: React.FC<Props> = ({
             {arrivalRows.length > 0 && <ArrivalTimeline rows={arrivalRows} />}
 
             {latest && totals && <>
-                        <section className="dashboard-panel min-w-0 p-5 sm:p-6">
-                            <PanelHead icon={Target} tone="slate" title="Closed delivery accuracy"
-                                sub={`Delivery dates · ${day(receiptDays[0].iso)} – ${day(latest.deliveryDate)} · ${totals.days} days`} />
-                            <div className="dashboard-stats mt-4">
-                                {plantAccuracy !== null && <AccuracyTile icon={Factory} tone="plant" label="Plant Indent" value={plantAccuracy} />}
-                                {modelAccuracy !== null && <AccuracyTile icon={BrainCircuit} tone="model" label="Model Indent" value={modelAccuracy} />}
-                            </div>
-                            <div className="dashboard-inset mt-4 px-4 py-3">
-                                <h3 className="mb-2.5 text-xs font-semibold text-slate-700">Closed delivery totals · qtl</h3>
-                                <dl className="dashboard-totals">
-                                    {[
-                                        ['Requirement', totals.requirement],
-                                        ['Plant Indent', totals.ordered],
-                                        ['Model Indent', totals.appOrdered],
-                                        ['Receipt', totals.arrived],
-                                        ['Model Receipt (Expected)', totals.appArrived],
-                                    ].map(([label, value]) => (
-                                        <div className="flex min-w-0 flex-col" key={label}>
-                                            <dt className="text-xs font-medium text-slate-600">{label}</dt>
-                                            <dd className="mt-auto pt-1 font-bold tabular-nums text-slate-900">{qtl(Number(value))}</dd>
-                                        </div>
-                                    ))}
-                                </dl>
-                            </div>
-                        </section>
+                    <SeasonAccuracy totals={totals} first={receiptDays[0].iso} last={latest.deliveryDate} />
                     <div className="dashboard-charts">
                         {receiptDays.length > 0 && (
                             <section className="dashboard-panel min-w-0 p-5 sm:p-6">
-                                <PanelHead icon={ChartColumn} tone="blue" title="Receipts by closed delivery date" />
+                                <PanelHead icon={ChartColumn} tone="blue" title="Cane received per day" />
                                 <div className="mt-4">
                                     <ReceivedChart days={receiptDays} target={null} qtl={qtl} dayLabel={day} />
                                 </div>
                             </section>
                         )}
                         <section className="dashboard-panel min-w-0 p-5 sm:p-6">
-                            <PanelHead icon={ChartLine} tone="slate" title="Daily variance" />
+                            <PanelHead icon={ChartLine} tone="slate" title="Error % each day" info={<>
+                                <p>Above 0 means more cane arrived than required. Below 0 means less cane arrived than required.</p>
+                                <p>The plant line uses Receipt. The model line uses expected arrivals from the Model Indent.</p>
+                            </>} />
                             <div className="dashboard-legend">
                                 <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.plant} />Plant Indent</span>
                                 <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.ml} dashed />Model Indent</span>
                             </div>
                             <DifferenceChart days={differences} qtl={qtl} dayLabel={day} />
+                            <p className="dashboard-model-wins">The model was closer than the plant on <strong>{modelWins}</strong> of {completed.length} delivery days.</p>
                         </section>
                     </div>
 

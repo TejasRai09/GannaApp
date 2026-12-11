@@ -183,7 +183,7 @@ export const ReceivedChart: React.FC<{
             ref={box}
             tabIndex={0}
             role="group"
-            aria-label={n ? `Receipts by delivery date, ${dayLabel(days[0].iso)} to ${dayLabel(days[n - 1].iso)}. Use the left and right arrow keys to read each day.` : 'Receipts by delivery date'}
+            aria-label="Cane received per day"
             onKeyDown={reader.onKeyDown}
             onFocus={reader.onFocus}
             onBlur={reader.onBlur}
@@ -262,7 +262,7 @@ export const ReceivedChart: React.FC<{
 export interface DifferenceDay {
     iso: string;
     required: number;
-    /** Actual Receipt: cane that arrived against the Plant Indent. */
+    /** Cane that arrived against the Plant Indent. */
     arrived: number;
     /** Model Arrival: cane the Model Predicted Indent would have brought. */
     mlArrived: number;

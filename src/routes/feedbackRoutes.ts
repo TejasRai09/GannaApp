@@ -1,4 +1,6 @@
 import { buildScorecard, type CentreForecast } from '../domain/scorecardReport';
+import { datedYardStock, shiftDeliveryDate } from '../domain/deliveryReceipts';
+import { parseBusinessDay, parseQuintals } from '../domain/operatingData';
 import { Router } from 'express';
 import { pool } from '../db';
 import { auditFromReq } from '../services/auditLog';
@@ -387,18 +389,36 @@ async function readScorecard(orgId: number, from: string, to: string, view: Scor
     pool.query(
       `SELECT DATE_FORMAT(src.delivery_date, '%Y-%m-%d') AS day, src.centre_id, src.centre_name, src.is_gate,
               src.requirement, src.app_indent, src.actual_arrival,
-              JSON_EXTRACT(runs.inputs_json, '$.centerMapping') AS centre_mapping
+              JSON_EXTRACT(runs.inputs_json, '$.centerMapping') AS centre_mapping,
+              COALESCE(JSON_UNQUOTE(JSON_EXTRACT(runs.inputs_json, '$.deliveryLagDays')), settings.delivery_lag_days, 3) AS lag,
+              JSON_UNQUOTE(JSON_EXTRACT(runs.inputs_json, '$.currentDate')) AS decision_day,
+              JSON_UNQUOTE(JSON_EXTRACT(runs.inputs_json, '$.availableStockGate')) AS stock_gate,
+              JSON_UNQUOTE(JSON_EXTRACT(runs.inputs_json, '$.availableStockCentre')) AS stock_centre,
+              runs.decision_snapshot IS NOT NULL AS archived
          FROM ${source.sql}
          LEFT JOIN calculation_runs runs ON runs.id=src.run_id AND runs.org_id=src.org_id
+         LEFT JOIN org_settings settings ON settings.org_id=src.org_id
         WHERE src.org_id=? AND src.delivery_date BETWEEN ? AND ? AND src.app_indent IS NOT NULL`,
       [...source.params, orgId, from, to],
     ),
     pool.query(
-      `SELECT data_type, data_json FROM org_data_files WHERE org_id=? AND data_type IN ('INDENT','PURCHASE')`,
+      `SELECT data_type, data_json FROM org_data_files WHERE org_id=? AND data_type IN ('INDENT','PURCHASE','YARD_BALANCE')`,
       [orgId],
     ),
   ]);
-  const forecasts: CentreForecast[] = forecastRows.map((row: any) => ({
+  const filesByType = new Map<string, object[]>(files.map((row: any) => [
+    row.data_type, typeof row.data_json === 'string' ? JSON.parse(row.data_json) : row.data_json,
+  ]));
+  const stockDates = datedYardStock(filesByType.get('YARD_BALANCE') ?? []);
+  const eligible = view === 'asran' ? forecastRows : forecastRows.filter((row: any) => {
+    const lag = Number(row.lag);
+    if (!Number.isInteger(lag) || lag < 0 || lag > 14) return false;
+    const decision = shiftDeliveryDate(row.day, -lag);
+    return stockDates.has(decision) || (Boolean(Number(row.archived))
+      && parseBusinessDay(row.decision_day) === decision
+      && parseQuintals(row.stock_gate) !== null && parseQuintals(row.stock_centre) !== null);
+  });
+  const forecasts: CentreForecast[] = eligible.map((row: any) => ({
     date: row.day,
     centre: row.centre_id,
     name: row.centre_name,
@@ -408,9 +428,6 @@ async function readScorecard(orgId: number, from: string, to: string, view: Scor
     recordedReceipt: num(row.actual_arrival),
     mapping: savedCentreMapping(row.centre_mapping),
   }));
-  const filesByType = new Map<string, object[]>(files.map((row: any) => [
-    row.data_type, typeof row.data_json === 'string' ? JSON.parse(row.data_json) : row.data_json,
-  ]));
   const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
   return buildScorecard(forecasts, filesByType.get('INDENT') ?? [], filesByType.get('PURCHASE') ?? [], today);
 }
