@@ -316,10 +316,11 @@ export const DashboardSummary: React.FC<Props> = ({
                 <ClosedDelivery delivery={latest} status={scoreError ? 'Could not load closed deliveries.' : score ? 'No closed deliveries yet.' : 'Loading closed deliveries…'} />
             </div>
 
+            {latest && totals && <SeasonAccuracy totals={totals} first={receiptDays[0].iso} last={latest.deliveryDate} />}
+
             {arrivalRows.length > 0 && <ArrivalTimeline rows={arrivalRows} />}
 
             {latest && totals && <>
-                    <SeasonAccuracy totals={totals} first={receiptDays[0].iso} last={latest.deliveryDate} />
                     <div className="dashboard-charts">
                         {receiptDays.length > 0 && (
                             <section className="dashboard-panel min-w-0 p-5 sm:p-6">
