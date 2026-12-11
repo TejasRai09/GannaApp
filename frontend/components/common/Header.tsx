@@ -1,5 +1,5 @@
 import React from 'react';
-import { LogOut, HelpCircle, LayoutGrid, Users, Settings, Info, UserX, Building2, BarChart3, ScrollText } from 'lucide-react';
+import { LogOut, HelpCircle, LayoutGrid, Users, Settings, Info, UserX, Building2, BarChart3, ScrollText, Sprout } from 'lucide-react';
 import { can, ROLE_LABEL } from '../../services/permissions';
 import type { Page } from '../../App';
 import { useAuth } from '../../context/AuthContext';
@@ -12,9 +12,10 @@ interface HeaderProps {
     showLogic?: boolean;
     onOpenSettings?: () => void;
     onOpenLogic?: () => void;
+    dashboard?: boolean;
 }
 
-export const Header: React.FC<HeaderProps> = ({ pageTitle, onNavigate, onLogout, showSettings, showLogic, onOpenSettings, onOpenLogic }) => {
+export const Header: React.FC<HeaderProps> = ({ pageTitle, onNavigate, onLogout, showSettings, showLogic, onOpenSettings, onOpenLogic, dashboard = false }) => {
     const { currentUser, impersonator, stopImpersonating, currentOrganization } = useAuth();
     // Driven by the shared permission table rather than a role string compared
     // by hand, so a new role cannot quietly lose or gain a button here.
@@ -27,7 +28,7 @@ export const Header: React.FC<HeaderProps> = ({ pageTitle, onNavigate, onLogout,
     const orgName = currentOrganization?.name;
 
     return (
-        <header className="bg-white shadow-sm sticky top-0 z-40">
+        <header className={dashboard ? 'dashboard-header sticky top-0 z-40' : 'bg-white shadow-sm sticky top-0 z-40'}>
             {impersonator && (
                 <div className="bg-yellow-400 text-yellow-900 px-4 py-1 text-sm font-semibold flex items-center justify-center gap-4">
                     <div className="flex items-center gap-2">
@@ -39,7 +40,20 @@ export const Header: React.FC<HeaderProps> = ({ pageTitle, onNavigate, onLogout,
                     </button>
                 </div>
             )}
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex justify-between items-center">
+            <div className={dashboard ? 'dashboard-frame dashboard-toolbar' : 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex justify-between items-center'}>
+                {dashboard ? (
+                    <div className="dashboard-brand">
+                        {currentOrganization?.customLogoBase64 ? (
+                            <img src={currentOrganization.customLogoBase64} alt="" className="h-9 max-w-[5rem] object-contain" />
+                        ) : (
+                            <span className="dashboard-brand-icon"><Sprout size={21} aria-hidden="true" /></span>
+                        )}
+                        <div className="min-w-0">
+                            <div className="dashboard-brand-name">Ganna Indent</div>
+                            {orgName && <div className="dashboard-brand-org truncate" title={orgName}>{orgName}</div>}
+                        </div>
+                    </div>
+                ) : <>
                 <div className="flex-1 flex justify-start items-center gap-4">
                     {currentOrganization?.customLogoBase64 ? (
                         <img src={currentOrganization.customLogoBase64} alt={`${currentOrganization.name} Logo`} className="h-12 object-contain" />
@@ -67,19 +81,20 @@ export const Header: React.FC<HeaderProps> = ({ pageTitle, onNavigate, onLogout,
                     </h1>
                     <p className="text-sm font-medium text-slate-500">{pageTitle}</p>
                 </div>
+                </>}
 
-                <div className="flex-1 flex justify-end items-center gap-2 sm:gap-4">
+                <div className={dashboard ? 'dashboard-header-controls' : 'flex-1 flex justify-end items-center gap-2 sm:gap-4'}>
                     {displayName && (
-                        <div className="hidden sm:flex flex-col items-end leading-tight text-right">
-                            <span className="text-sm text-slate-500">Hi,</span>
+                        <div className={dashboard ? 'dashboard-identity' : 'hidden sm:flex flex-col items-end leading-tight text-right'}>
+                            {!dashboard && <span className="text-sm text-slate-500">Hi,</span>}
                             <span className="text-sm font-semibold text-slate-800" title={displayName}>{displayName}</span>
                             <span className="flex items-center gap-1.5 text-xs text-slate-500">
                                 {role && (
-                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold text-[10px] uppercase tracking-wide">
+                                    <span className={dashboard ? 'dashboard-role' : 'px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold text-[10px] uppercase tracking-wide'}>
                                         {ROLE_LABEL[role]}
                                     </span>
                                 )}
-                                {orgName && <span title={orgName}>{orgName}</span>}
+                                {!dashboard && orgName && <span title={orgName}>{orgName}</span>}
                             </span>
                         </div>
                     )}
@@ -97,11 +112,11 @@ export const Header: React.FC<HeaderProps> = ({ pageTitle, onNavigate, onLogout,
                         </button>
                     )}
                     {showLogic && <button onClick={onOpenLogic} className="p-2 rounded-full text-slate-500 hover:bg-slate-100 transition-colors" aria-label="Show calculation logic"><Info size={20} /></button>}
-                    {!isSuperAdmin && <button onClick={() => onNavigate('variance')} className="p-2 rounded-full text-slate-500 hover:bg-slate-100 transition-colors" aria-label="Variance & Scorecard"><BarChart3 size={20} /></button>}
+                    {!dashboard && !isSuperAdmin && <button onClick={() => onNavigate('variance')} className="p-2 rounded-full text-slate-500 hover:bg-slate-100 transition-colors" aria-label="Variance & Scorecard"><BarChart3 size={20} /></button>}
                     {!isSuperAdmin && <button onClick={() => onNavigate('help')} className="p-2 rounded-full text-slate-500 hover:bg-slate-100 transition-colors" aria-label="Help & Glossary"><HelpCircle size={20} /></button>}
                     {showSettings && <button onClick={onOpenSettings} className="p-2 rounded-full text-slate-500 hover:bg-slate-100 transition-colors" aria-label="Open settings"><Settings size={20} /></button>}
                     <button onClick={onLogout} className="p-2 rounded-full text-slate-500 hover:bg-slate-100 transition-colors" aria-label="Logout"><LogOut size={20} /></button>
-                    {!currentOrganization?.customLogoBase64 && (
+                    {!dashboard && !currentOrganization?.customLogoBase64 && (
                         <div className="hidden lg:block opacity-90">
                             <img 
                                 src="https://www.zuariindustries.in/assets/web/img/logo/zuari_logo.png" 

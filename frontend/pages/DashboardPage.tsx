@@ -10,6 +10,7 @@ import { Header } from '../components/common/Header';
 import { DataManagerModal } from '../components/DataManagerModal';
 import { DataGridModal } from '../components/DataGridModal';
 import { ManualAppendModal } from '../components/ManualAppendModal';
+import './dashboard.css';
 
 interface DashboardProps {
     onNavigate: (page: Page) => void;
@@ -46,10 +47,6 @@ interface DashboardProps {
     handleDeleteYardBalance: () => void;
 }
 
-const btn = 'inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold transition-colors';
-const btnPlain = `${btn} bg-white text-slate-700 border border-slate-300 hover:bg-slate-50`;
-const btnMain = `${btn} bg-[#003580] text-white hover:bg-[#002a66]`;
-
 export const DashboardPage: React.FC<DashboardProps> = (props) => {
     const {
         onNavigate, onLogout, onGoToCalculator, onViewHistoryItem,
@@ -77,29 +74,29 @@ export const DashboardPage: React.FC<DashboardProps> = (props) => {
     const actions = (
         <>
             {canCalculate && (
-                <button onClick={onGoToCalculator} className={btnMain}>
+                <button onClick={onGoToCalculator} className="dashboard-action dashboard-action-primary">
                     <Calculator size={16} aria-hidden="true" /> Calculator
                 </button>
             )}
             {canManageData && (
-                <button onClick={() => setIsDataModalOpen(true)} className={btnPlain}>
+                <button onClick={() => setIsDataModalOpen(true)} className="dashboard-action">
                     <Database size={16} aria-hidden="true" /> Manage data
                 </button>
             )}
-            <button onClick={() => onNavigate('variance')} className={btnPlain}>
+            <button onClick={() => onNavigate('variance')} className="dashboard-action">
                 <BarChart3 size={16} aria-hidden="true" /> Scorecard
             </button>
-            <button onClick={() => onNavigate('history')} className={btnPlain}>
+            <button onClick={() => onNavigate('history')} className="dashboard-action">
                 <History size={16} aria-hidden="true" /> History
             </button>
         </>
     );
 
     return (
-        <div className="min-h-screen bg-slate-100 text-slate-800 flex flex-col">
-            <Header pageTitle="Dashboard" onNavigate={onNavigate} onLogout={onLogout} />
+        <div className="dashboard-page min-h-screen flex flex-col">
+            <Header pageTitle="Dashboard" onNavigate={onNavigate} onLogout={onLogout} dashboard />
 
-            <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full flex-grow space-y-6">
+            <main className="dashboard-frame dashboard-main flex-grow space-y-5">
                 {infoMessage && (
                     <div className="flex items-center gap-2 px-4 py-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-sm" role="status">
                         <Info size={16} aria-hidden="true" />

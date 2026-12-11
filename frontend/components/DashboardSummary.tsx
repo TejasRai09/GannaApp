@@ -16,7 +16,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
     AlertTriangle, ArrowRight, BrainCircuit, CalendarDays, ChartColumn, ChartLine,
-    ClipboardCheck, Clock, Factory, Loader2, Target, Truck, type LucideIcon,
+    ClipboardCheck, Clock, Factory, Loader2, Target, Truck, Warehouse, type LucideIcon,
 } from 'lucide-react';
 import type { CalculationRun, IndentResultRow, StoredData, YardBalanceRow } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -93,8 +93,8 @@ const isGateRow = (r: IndentResultRow) => r.isGate ?? /gate/i.test(r.centreName 
 
 // ── Small pieces ─────────────────────────────────────────────────────────────
 
-const PANEL = 'bg-white rounded-xl border border-slate-200 shadow-md';
-const LINK = 'inline-flex items-center gap-1 text-sm font-semibold text-[#003580] hover:underline whitespace-nowrap';
+const PANEL = 'dashboard-panel';
+const LINK = 'dashboard-link';
 
 type Tone = 'navy' | 'plant' | 'ml' | 'blue' | 'slate';
 const TONE: Record<Tone, string> = {
@@ -106,7 +106,7 @@ const TONE: Record<Tone, string> = {
 };
 
 const IconChip: React.FC<{ icon: LucideIcon; tone: Tone }> = ({ icon: Icon, tone }) => (
-    <span className={`inline-flex items-center justify-center w-9 h-9 rounded-lg flex-shrink-0 ${TONE[tone]}`}>
+    <span className={`inline-flex items-center justify-center size-10 rounded-xl flex-shrink-0 ${TONE[tone]}`}>
         <Icon size={18} aria-hidden="true" />
     </span>
 );
@@ -134,10 +134,10 @@ const PanelHead: React.FC<{
         <div className="flex flex-1 items-center gap-3 min-w-0">
             <IconChip icon={icon} tone={tone} />
             <div className="flex-1 min-w-0">
-                <h3 className="text-base font-bold text-slate-900">
+                <h2 className="dashboard-panel-title">
                     {info ? <Tipped text={title} info={info} /> : title}
-                </h3>
-                {sub && <div className="text-sm text-slate-500">{sub}</div>}
+                </h2>
+                {sub && <div className="mt-0.5 text-sm text-slate-600">{sub}</div>}
             </div>
         </div>
         {right}
@@ -151,14 +151,18 @@ const Label: React.FC<{ text: string; info: React.ReactNode; onDark?: boolean }>
     </div>
 );
 
-/** A figure on the navy season band. */
-const BandStat: React.FC<{ label: string; info: React.ReactNode; value: string; sub?: string }> = ({ label, info, value, sub }) => (
-    <div>
-        <Label text={label} info={info} onDark />
-        <div className="mt-1 text-3xl font-bold text-white">
-            {value}<span className="ml-1.5 text-base font-medium text-blue-200">qtl</span>
+const SeasonMetric: React.FC<{
+    icon: LucideIcon; tone: Tone; label: string; info: React.ReactNode; value: string; sub: string;
+}> = ({ icon, tone, label, info, value, sub }) => (
+    <div className="dashboard-panel dashboard-metric">
+        <IconChip icon={icon} tone={tone} />
+        <div className="min-w-0">
+            <Label text={label} info={info} />
+            <div className="dashboard-metric-value">
+                {value}<span className="dashboard-unit">qtl</span>
+            </div>
+            <div className="mt-1 text-xs leading-normal text-slate-600">{sub}</div>
         </div>
-        {sub && <div className="mt-0.5 text-xs text-blue-200">{sub}</div>}
     </div>
 );
 
@@ -169,22 +173,22 @@ const BandStat: React.FC<{ label: string; info: React.ReactNode; value: string; 
  */
 const Tile: React.FC<{ icon: LucideIcon; tone: Tone; label: string; info: React.ReactNode; value: string; sub?: React.ReactNode }> =
     ({ icon, tone, label, info, value, sub }) => (
-        <div className="sm:px-6 sm:first:pl-0 sm:last:pr-0 sm:row-span-4 sm:grid sm:grid-rows-subgrid">
-            <div className="flex items-start justify-between gap-2">
+        <div className={`dashboard-stat dashboard-stat-${tone}`}>
+            <div className="flex items-center justify-between gap-2">
                 <IconChip icon={icon} tone={tone} />
                 <InfoTip title={label}>{info}</InfoTip>
             </div>
-            <div className="mt-3 self-end text-xs font-bold uppercase tracking-wider text-slate-500">{label}</div>
-            <div className="mt-1 text-4xl font-bold text-slate-900">{value}</div>
-            {sub && <div className="mt-1 text-sm text-slate-500">{sub}</div>}
+            <div className="dashboard-stat-label">{label}</div>
+            <div className="dashboard-stat-value">{value}</div>
+            {sub && <div className="mt-1 text-xs leading-relaxed text-slate-600">{sub}</div>}
         </div>
     );
 
 /** Gate or centres, inside the indent card. */
 const MiniBox: React.FC<{ label: string; info: React.ReactNode; value: string }> = ({ label, info, value }) => (
-    <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2.5">
+    <div className="dashboard-inset px-3.5 py-3">
         <Label text={label} info={info} />
-        <div className="mt-1 text-xl font-bold text-[#003580]">
+        <div className="mt-1 text-xl font-bold tabular-nums tracking-tight text-slate-900">
             {value}<span className="ml-1 text-xs font-medium text-slate-500">qtl</span>
         </div>
     </div>
@@ -205,11 +209,11 @@ const Note: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 );
 
 const Muted: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-    <p className="text-sm text-slate-500">{children}</p>
+    <p className="dashboard-empty">{children}</p>
 );
 
 const Loading = () => (
-    <p className="flex items-center gap-2 text-sm text-slate-500">
+    <p className="dashboard-empty flex items-center gap-2" role="status">
         <Loader2 size={16} className="animate-spin" aria-hidden="true" /> Loading…
     </p>
 );
@@ -589,16 +593,20 @@ export const DashboardSummary: React.FC<Props> = (props) => {
     const pad = isPadIndent(indentData?.data);
 
     return (
-        <div className="space-y-6">
-            {/* ── Top line ── */}
-            <div className="flex flex-wrap items-end justify-between gap-3">
-                <div>
-                    <h2 className="text-2xl font-bold text-slate-900">
+        <div className="dashboard-content">
+            <section className="dashboard-hero" aria-labelledby="dashboard-title">
+                <div className="min-w-0">
+                    <div className="dashboard-date">
+                        <CalendarDays size={16} aria-hidden="true" />
                         {new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-                    </h2>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-sm text-slate-600">
-                        <span>{files.lastPurchase ? `Cane receipts up to ${day(files.lastPurchase)}` : 'No cane receipts uploaded yet'}</span>
-                        <InfoTip title="Data in the app">
+                    </div>
+                    <h1 id="dashboard-title">Cane operations</h1>
+                    <div className="dashboard-receipts">
+                        <span className="inline-flex items-center gap-2">
+                            {purchaseBehind === 0 && <span className="dashboard-status-dot" aria-hidden="true" />}
+                            {files.lastPurchase ? `Cane receipts up to ${day(files.lastPurchase)}` : 'No cane receipts uploaded yet'}
+                        </span>
+                        <InfoTip title="Data in the app" onDark>
                             <TipRows>
                                 {files.lastPurchase && <TipRow label="Cane receipts (purchase file)" value={`up to ${day(files.lastPurchase)}`} />}
                                 {files.lastIndent && <TipRow label="Indents (indent file)" value={`up to ${day(files.lastIndent)}`} />}
@@ -612,9 +620,42 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                             <WarnPill>{purchaseBehind} day{purchaseBehind === 1 ? '' : 's'} behind</WarnPill>
                         )}
                     </div>
+                    {actions && <div className="dashboard-actions">{actions}</div>}
                 </div>
-                {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
-            </div>
+
+                {season && (
+                    <div className="dashboard-season">
+                        <div className="flex items-center justify-between gap-2">
+                            <Label text="Season progress" onDark info={<>
+                                <p>The season starts on {day(season.start)}{seasonDays > 0 ? ` and is planned for ${seasonDays} days` : ''}.</p>
+                                {season.seasonDay > 0 && <p>Today, {day(todayIso)}, is day {season.seasonDay}.</p>}
+                            </>} />
+                            {seasonDays > 0 && season.seasonDay > 0 && (
+                                <span className="dashboard-progress-percent">{Math.min(100, Math.round(season.seasonDay / seasonDays * 100))}%</span>
+                            )}
+                        </div>
+                        <div className="dashboard-season-day">
+                            {season.seasonDay > 0 ? <>Day {season.seasonDay}{seasonDays > 0 && <span> of {seasonDays}</span>}</> : `Starts ${day(season.start)}`}
+                        </div>
+                        {seasonDays > 0 && season.seasonDay > 0 && (
+                            <div
+                                className="dashboard-progress"
+                                role="progressbar"
+                                aria-label="Season progress"
+                                aria-valuemin={0}
+                                aria-valuemax={seasonDays}
+                                aria-valuenow={Math.min(season.seasonDay, seasonDays)}
+                            >
+                                <div
+                                    className="dashboard-progress-fill"
+                                    style={{ width: `${Math.min(100, (season.seasonDay / seasonDays) * 100)}%` }}
+                                />
+                            </div>
+                        )}
+                        {season.seasonDay > 0 && <p className="mt-2 text-xs font-medium text-blue-100">Started {day(season.start)}</p>}
+                    </div>
+                )}
+            </section>
 
             {missing.length > 0 && (
                 <Note>
@@ -622,102 +663,63 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                 </Note>
             )}
 
-            {/* ── Season band ── */}
-            {season && (
-                <section className="rounded-xl bg-gradient-to-br from-[#001f4c] to-[#003580] text-white shadow-lg p-5 sm:p-6">
-                    <div className="flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-10">
-                        <div className="flex-1 min-w-0">
-                            <div className="flex items-end justify-between gap-3">
-                                <Label text="Season progress" onDark info={<>
-                                    <p>The season started on {day(season.start)}{seasonDays > 0 ? ` and is planned for ${seasonDays} days` : ''}.</p>
-                                    <p>Today, {day(todayIso)}, is day {season.seasonDay}.</p>
-                                </>} />
-                                {season.seasonDay > 0 && (
-                                    <span className="text-lg font-bold">
-                                        Day {season.seasonDay}
-                                        {seasonDays > 0 && <span className="font-medium text-blue-200"> of {seasonDays}</span>}
-                                    </span>
-                                )}
-                            </div>
-                            {seasonDays > 0 && season.seasonDay > 0 && (
-                                <div
-                                    className="mt-2 h-2.5 rounded-full bg-white/15 overflow-hidden"
-                                    role="progressbar"
-                                    aria-label="Season progress"
-                                    aria-valuemin={0}
-                                    aria-valuemax={seasonDays}
-                                    aria-valuenow={Math.min(season.seasonDay, seasonDays)}
-                                >
-                                    <div
-                                        className="h-full rounded-full bg-gradient-to-r from-sky-400 to-cyan-300"
-                                        style={{ width: `${Math.min(100, (season.seasonDay / seasonDays) * 100)}%` }}
-                                    />
-                                </div>
-                            )}
-                            <div className="mt-1.5 flex justify-between gap-3 text-xs text-blue-200">
-                                <span>Started {day(season.start)}</span>
-                                {seasonDays > 0 && <span>{seasonDays}-day season</span>}
-                            </div>
-                        </div>
-
-                        <div className="flex flex-wrap gap-x-10 gap-y-5 lg:pl-10 lg:border-l lg:border-white/15">
-                            {!season.received ? (
-                                <p className="text-sm text-blue-100">
-                                    {purchaseData?.data?.length ? 'The purchase file has no cane for this season yet.' : 'The purchase file is not uploaded.'}
-                                </p>
-                            ) : <>
-                                <BandStat
-                                    label="Cane received"
-                                    value={qtl(season.received.total)}
-                                    sub={`${season.received.wholeSeason ? 'This season, ' : ''}${day(season.received.coveredFrom)} – ${day(files.lastPurchase)}`}
-                                    info={<>
-                                        <p>All cane purchased from {day(season.received.coveredFrom)} to {day(files.lastPurchase)}, gate and centres, from the purchase file.</p>
-                                        {!season.received.wholeSeason && <p>The season started on {day(season.start)}, but the purchase file starts on {day(season.received.coveredFrom)}.</p>}
-                                        <TipRows>
-                                            <TipRow label="Days" value={season.received.days} />
-                                            <TipRow label="Average per day" value={qtl(season.received.avg)} />
-                                        </TipRows>
-                                    </>}
-                                />
-                                <BandStat
-                                    label="Per day"
-                                    value={qtl(season.received.perDay)}
-                                    sub={`Average, ${day(season.received.from)} – ${day(files.lastPurchase)}`}
-                                    info={<>
-                                        <p>Average of the last {season.received.lastDays.length} days in the purchase file.</p>
-                                        <TipRows>
-                                            {season.received.lastDays.map(x => <TipRow key={x.iso} label={day(x.iso)} value={qtl(x.qty)} />)}
-                                            <TipRow label="Average" value={`${qtl(season.received.perDay)} qtl`} total />
-                                        </TipRows>
-                                        <p>Season average: {qtl(season.received.avg)} per day.</p>
-                                    </>}
-                                />
-                                {/* The yard only counts when it is this morning's. An older
-                                    balance is not today's yard, so it is not shown. */}
-                                {yardNow && (
-                                    <BandStat
-                                        label="In yard"
-                                        value={qtl(yardNow.gate + yardNow.centre)}
-                                        sub={`${day(yardNow.date)} · gate ${qtl(yardNow.gate)} · centres ${qtl(yardNow.centre)}`}
-                                        info={<>
-                                            <p>Cane lying in the yard on {day(yardNow.date)}, from the yard balance file.</p>
-                                            <TipRows>
-                                                <TipRow label="Gate" value={qtl(yardNow.gate)} />
-                                                <TipRow label="Centres" value={qtl(yardNow.centre)} />
-                                                <TipRow label="Total" value={`${qtl(yardNow.gate + yardNow.centre)} qtl`} total />
-                                            </TipRows>
-                                        </>}
-                                    />
-                                )}
-                            </>}
-                        </div>
-                    </div>
+            {season?.received && (
+                <section className="dashboard-metrics" aria-label="Season metrics">
+                <SeasonMetric
+                    icon={Truck}
+                    tone="plant"
+                    label="Cane received"
+                    value={qtl(season.received.total)}
+                    sub={`${season.received.wholeSeason ? 'This season, ' : ''}${day(season.received.coveredFrom)} – ${day(files.lastPurchase)}`}
+                    info={<>
+                        <p>All cane purchased from {day(season.received.coveredFrom)} to {day(files.lastPurchase)}, gate and centres, from the purchase file.</p>
+                        {!season.received.wholeSeason && <p>The season started on {day(season.start)}, but the purchase file starts on {day(season.received.coveredFrom)}.</p>}
+                        <TipRows>
+                            <TipRow label="Days" value={season.received.days} />
+                            <TipRow label="Average per day" value={qtl(season.received.avg)} />
+                        </TipRows>
+                    </>}
+                />
+                <SeasonMetric
+                    icon={ChartColumn}
+                    tone="blue"
+                    label="Daily average"
+                    value={qtl(season.received.perDay)}
+                    sub={`Average, ${day(season.received.from)} – ${day(files.lastPurchase)}`}
+                    info={<>
+                        <p>Average of the last {season.received.lastDays.length} days in the purchase file.</p>
+                        <TipRows>
+                            {season.received.lastDays.map(x => <TipRow key={x.iso} label={day(x.iso)} value={qtl(x.qty)} />)}
+                            <TipRow label="Average" value={`${qtl(season.received.perDay)} qtl`} total />
+                        </TipRows>
+                        <p>Season average: {qtl(season.received.avg)} per day.</p>
+                    </>}
+                />
+                {/* The yard only counts when it is this morning's. An older
+                    balance is not today's yard, so it is not shown. */}
+                {yardNow && (
+                    <SeasonMetric
+                        icon={Warehouse}
+                        tone="navy"
+                        label="In yard"
+                        value={qtl(yardNow.gate + yardNow.centre)}
+                        sub={`${day(yardNow.date)} · gate ${qtl(yardNow.gate)} · centres ${qtl(yardNow.centre)}`}
+                        info={<>
+                            <p>Cane lying in the yard on {day(yardNow.date)}, from the yard balance file.</p>
+                            <TipRows>
+                                <TipRow label="Gate" value={qtl(yardNow.gate)} />
+                                <TipRow label="Centres" value={qtl(yardNow.centre)} />
+                                <TipRow label="Total" value={`${qtl(yardNow.gate + yardNow.centre)} qtl`} total />
+                            </TipRows>
+                        </>}
+                    />
+                )}
                 </section>
             )}
 
             {/* ── Latest indent and accuracy ── */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <section className={`${PANEL} p-5 flex flex-col`}>
+            <div className="dashboard-analysis">
+                <section className={`${PANEL} dashboard-indent min-w-0 p-5 sm:p-6 flex flex-col`}>
                     <PanelHead
                         icon={ClipboardCheck}
                         tone="navy"
@@ -725,7 +727,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                         sub={latest && run ? (
                             // The link sits on this line, not beside the title,
                             // so the title keeps the whole width of the card.
-                            <div className="flex items-center justify-between gap-3">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                                 <span>For <span className="font-semibold text-slate-700">{day(latest.forIso)}</span></span>
                                 <button onClick={() => onViewRun(run.id)} className={LINK}>
                                     Centre-wise <ArrowRight size={15} aria-hidden="true" />
@@ -765,8 +767,8 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                         ) : !latest ? (
                             <Muted>The latest calculation has no date, so it cannot be shown.</Muted>
                         ) : <>
-                            <div className="text-5xl font-bold text-slate-900 leading-none">
-                                {qtl(latest.total)}<span className="ml-2 text-xl font-medium text-slate-500">qtl</span>
+                            <div className="dashboard-indent-value">
+                                {qtl(latest.total)}<span className="dashboard-unit">qtl</span>
                             </div>
                             <div className="mt-3">
                                 {runOld || filesAfterRun ? (
@@ -825,7 +827,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                     </div>
                 </section>
 
-                <section className={`${PANEL} p-5 lg:col-span-2 flex flex-col`}>
+                <section className={`${PANEL} min-w-0 p-5 sm:p-6 flex flex-col`}>
                     <PanelHead
                         icon={Target}
                         tone="slate"
@@ -855,7 +857,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                 { label: 'Model Arrival', value: o.appArrived, info: INFO.mlArrival },
                             ];
                             return <>
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-y-6 sm:gap-y-0 sm:divide-x sm:divide-slate-100">
+                                <div className="dashboard-stats">
                                     {plantAcc !== null && (
                                         <Tile
                                             icon={Factory}
@@ -912,16 +914,16 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                     )}
                                 </div>
                                 <div className="mt-auto pt-5">
-                                    <div className="rounded-lg bg-slate-50 border border-slate-200 px-4 py-3">
-                                        <div className="text-xs text-slate-500 mb-2">Totals for these {scoredDays} days, in qtl</div>
-                                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-x-4 gap-y-3">
+                                    <div className="dashboard-inset px-4 py-3">
+                                        <div className="text-xs font-semibold text-slate-600 mb-2.5">Totals for these {scoredDays} days · qtl</div>
+                                        <div className="dashboard-totals">
                                             {totals.map(t => (
                                                 <div key={t.label} className="flex flex-col">
                                                     <div className="text-xs font-medium text-slate-500">
                                                         <Tipped text={t.label} info={t.info} />
                                                     </div>
                                                     {/* At the bottom, so the numbers line up when a name wraps. */}
-                                                    <div className="mt-auto pt-0.5 text-base font-bold text-slate-900">{qtl(t.value)}</div>
+                                                    <div className="mt-auto pt-0.5 text-base font-bold tabular-nums text-slate-900">{qtl(t.value)}</div>
                                                 </div>
                                             ))}
                                         </div>
@@ -934,8 +936,8 @@ export const DashboardSummary: React.FC<Props> = (props) => {
             </div>
 
             {/* ── Charts ── */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <section className={`${PANEL} p-5`}>
+            <div className="dashboard-charts">
+                <section className={`${PANEL} min-w-0 p-5 sm:p-6`}>
                     <PanelHead
                         icon={ChartColumn}
                         tone="blue"
@@ -950,7 +952,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                     {receivedDays.length === 0 ? (
                         <div className="mt-4"><Muted>{purchaseData?.data?.length ? 'The purchase file has no cane for this season yet.' : 'The purchase file is not uploaded.'}</Muted></div>
                     ) : <>
-                        <div className="mt-3 mb-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600">
+                        <div className="dashboard-legend">
                             <span className="inline-flex items-center gap-1.5"><BoxKey color={SERIES.received} />Cane received</span>
                             {latest && latest.target > 0 && (
                                 <span className="inline-flex items-center gap-1.5"><LineKey color="#334155" dashed />Crushing target, {qtl(latest.target)}</span>
@@ -960,7 +962,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                     </>}
                 </section>
 
-                <section className={`${PANEL} p-5`}>
+                <section className={`${PANEL} min-w-0 p-5 sm:p-6`}>
                     <PanelHead
                         icon={ChartLine}
                         tone="slate"
@@ -980,9 +982,9 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                     ) : diffDays.length === 0 ? (
                         <div className="mt-4"><Muted>No complete days yet.</Muted></div>
                     ) : <>
-                        <div className="mt-3 mb-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600">
+                        <div className="dashboard-legend">
                             <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.plant} />Plant Indent Error %</span>
-                            <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.ml} />Model Error %</span>
+                            <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.ml} dashed />Model Error %</span>
                         </div>
                         <DifferenceChart days={diffDays} qtl={qtl} dayLabel={day} />
                     </>}
@@ -991,7 +993,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
 
             {/* ── Indent lifecycle, D1 to D4 ── */}
             {lifecycle && lifecycle.rows.length > 0 && (
-                <section className={`${PANEL} p-5`}>
+                <section className={`${PANEL} min-w-0 p-5 sm:p-6`}>
                     <PanelHead
                         icon={Clock}
                         tone="slate"
@@ -1027,8 +1029,8 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                             </div>
                         }
                     />
-                    <div className="mt-4 overflow-x-auto -mx-5 px-5">
-                        <table className="w-full text-sm">
+                    <div className="dashboard-table-scroll mt-4" role="region" aria-label="Indent lifecycle table" tabIndex={0}>
+                        <table className="dashboard-table w-full text-sm">
                             <thead>
                                 <tr className="text-xs font-semibold text-slate-600">
                                     <th className="px-3 py-2.5 text-left whitespace-nowrap bg-slate-50 rounded-l-lg">
@@ -1080,7 +1082,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                             </thead>
                             <tbody className="divide-y divide-slate-100">
                                 {lifecycle.rows.map(r => (
-                                    <tr key={`${r.iso}-${r.status}`} className={r.status === 'model' ? 'bg-indigo-50/50' : 'hover:bg-slate-50'}>
+                                    <tr key={`${r.iso}-${r.status}`} className={r.status === 'model' ? 'dashboard-model-row' : undefined}>
                                         <td className="px-3 py-2.5 whitespace-nowrap">
                                             <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${LIFE_STATUS[r.status].className}`}>
                                                 {LIFE_STATUS[r.status].label}
@@ -1112,7 +1114,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
             )}
 
             {/* ── Last complete days ── */}
-            <section className={`${PANEL} p-5`}>
+            <section className={`${PANEL} min-w-0 p-5 sm:p-6`}>
                 <PanelHead
                     icon={CalendarDays}
                     tone="slate"
@@ -1135,8 +1137,8 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                     ) : daysShown.length === 0 ? (
                         <Muted>No complete days yet.</Muted>
                     ) : (
-                        <div className="overflow-x-auto -mx-5 px-5">
-                            <table className="w-full text-sm">
+                        <div className="dashboard-table-scroll" role="region" aria-label="Complete delivery days table" tabIndex={0}>
+                            <table className="dashboard-table w-full text-sm">
                                 <thead>
                                     <tr className="text-xs font-semibold text-slate-600">
                                         <th className="px-3 py-2.5 text-left whitespace-nowrap bg-slate-50 rounded-l-lg">

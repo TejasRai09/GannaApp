@@ -9,14 +9,14 @@
  * Point at a day, tap it, or tab to the chart and use the arrow keys, to read
  * that day's numbers.
  */
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 
 /** Series colours, checked for colour-blind separation and contrast on white. */
 export const SERIES = {
-    received: '#3b82f6',
-    receivedActive: '#1d4ed8',
-    plant: '#059669',
-    ml: '#4f46e5',
+    received: '#3878d5',
+    receivedActive: '#17498d',
+    plant: '#168166',
+    ml: '#6953c4',
 } as const;
 
 /** The same series on the dark readout: lighter steps of the same hues, checked against it. */
@@ -101,8 +101,8 @@ const useReader = (count: number) => {
 /** The readout beside the day being read, on whichever side has room. */
 const Readout: React.FC<{ x: number; top: number; width: number; children: React.ReactNode }> = ({ x, top, width, children }) => (
     <div
-        className="pointer-events-none absolute z-10 rounded-lg bg-slate-900 text-white text-xs leading-snug shadow-xl px-3 py-2.5 whitespace-nowrap"
-        style={x > width / 2 ? { right: width - x + 12, top } : { left: x + 12, top }}
+        className="pointer-events-none absolute z-10 max-w-full rounded-xl bg-slate-900 text-white text-xs leading-snug shadow-xl px-3 py-2.5"
+        style={width < 430 ? { left: 3, top } : x > width / 2 ? { right: width - x + 12, top } : { left: x + 12, top }}
     >
         {children}
     </div>
@@ -155,6 +155,7 @@ export const ReceivedChart: React.FC<{
     qtl: (v: number) => string;
     dayLabel: (iso: string) => string;
 }> = ({ days, target, qtl, dayLabel }) => {
+    const gradientId = useId();
     const [box, width] = useWidth();
     const n = days.length;
     const reader = useReader(n);
@@ -191,6 +192,12 @@ export const ReceivedChart: React.FC<{
         >
             {width > 0 && (
                 <svg width={width} height={HEIGHT} aria-hidden="true" className="block select-none" onPointerLeave={() => reader.setActive(null)}>
+                    <defs>
+                        <linearGradient id={gradientId} x2="0" y2="1">
+                            <stop stopColor="#78a7eb" />
+                            <stop offset="1" stopColor={SERIES.received} />
+                        </linearGradient>
+                    </defs>
                     {ticks.map(t => (
                         <g key={t}>
                             <line x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} stroke={t === 0 ? INK.base : INK.grid} strokeWidth={1} shapeRendering="crispEdges" />
@@ -203,14 +210,14 @@ export const ReceivedChart: React.FC<{
                         <path
                             key={d.iso}
                             d={columnPath(M.left + i * band + (band - barW) / 2, y(d.qty), barW, base)}
-                            fill={a === i ? SERIES.receivedActive : SERIES.received}
+                            fill={a === i ? SERIES.receivedActive : `url(#${gradientId})`}
                         />
                     ))}
                     {target !== null && target > 0 && (
                         <line x1={M.left} x2={width - M.right} y1={y(target)} y2={y(target)} stroke={INK.target} strokeWidth={1.5} strokeDasharray="6 4" />
                     )}
                     {days.map((d, i) => (n - 1 - i) % labelEvery === 0 && (
-                        <text key={d.iso} x={M.left + (i + 0.5) * band} y={HEIGHT - 6} textAnchor="middle" fontSize={FONT} fill={INK.tick}>
+                        <text key={d.iso} x={M.left + (i + 0.5) * band} y={HEIGHT - 6} textAnchor={i === n - 1 && band < 38 ? 'end' : 'middle'} fontSize={FONT} fill={INK.tick}>
                             {dayLabel(d.iso)}
                         </text>
                     ))}
@@ -293,7 +300,7 @@ export const DifferenceChart: React.FC<{
         if (!n) return;
         const left = e.currentTarget.getBoundingClientRect().left;
         const px = e.clientX - left;
-        const i = n <= 1 ? 0 : Math.round(((px - M.left - inset) / span) * (n - 1));
+        const i = n <= 1 || span === 0 ? 0 : Math.round(((px - M.left - inset) / span) * (n - 1));
         reader.setActive(Math.max(0, Math.min(n - 1, i)));
     };
 
@@ -342,14 +349,18 @@ export const DifferenceChart: React.FC<{
                     {a !== null && (
                         <line x1={x(a)} x2={x(a)} y1={M.top} y2={M.top + plotH} stroke={INK.cross} strokeWidth={1} shapeRendering="crispEdges" />
                     )}
-                    <path d={path('plant')} fill="none" stroke={SERIES.plant} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-                    <path d={path('ml')} fill="none" stroke={SERIES.ml} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+                    <path d={path('plant')} fill="none" stroke={SERIES.plant} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
+                    <path d={path('ml')} fill="none" stroke={SERIES.ml} strokeWidth={2.5} strokeDasharray="5 4" strokeLinejoin="round" strokeLinecap="round" />
+                    {pts.length === 1 && <>
+                        <circle cx={x(0)} cy={y(pts[0].plant)} r={3} fill={SERIES.plant} />
+                        <circle cx={x(0)} cy={y(pts[0].ml)} r={3} fill={SERIES.ml} />
+                    </>}
                     {ap && a !== null && <>
                         <circle cx={x(a)} cy={y(ap.plant)} r={4.5} fill={SERIES.plant} stroke="#fff" strokeWidth={2} />
                         <circle cx={x(a)} cy={y(ap.ml)} r={4.5} fill={SERIES.ml} stroke="#fff" strokeWidth={2} />
                     </>}
                     {days.map((d, i) => (n - 1 - i) % labelEvery === 0 && (
-                        <text key={d.iso} x={x(i)} y={HEIGHT - 6} textAnchor="middle" fontSize={FONT} fill={INK.tick}>
+                        <text key={d.iso} x={x(i)} y={HEIGHT - 6} textAnchor={i === n - 1 && n > 1 ? 'end' : 'middle'} fontSize={FONT} fill={INK.tick}>
                             {dayLabel(d.iso)}
                         </text>
                     ))}
@@ -363,7 +374,7 @@ export const DifferenceChart: React.FC<{
                     <div className="space-y-0.5">
                         <ReadRow label="Required" value={qtl(ad.required)} strong />
                         <ReadRow swatch={<LineKey color={ON_DARK.plant} />} label="Actual Receipt" value={qtl(ad.arrived)} extra={signed(ap.plant)} />
-                        <ReadRow swatch={<LineKey color={ON_DARK.ml} />} label="Model Arrival" value={qtl(ad.mlArrived)} extra={signed(ap.ml)} />
+                        <ReadRow swatch={<LineKey color={ON_DARK.ml} dashed />} label="Model Arrival" value={qtl(ad.mlArrived)} extra={signed(ap.ml)} />
                     </div>
                 </Readout>
             )}
