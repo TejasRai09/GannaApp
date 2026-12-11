@@ -1,19 +1,4 @@
 import { parseBusinessDay, parseQuintals, receiptIdentity } from '../../src/domain/operatingData';
-/**
- * The dashboard: the season so far, the latest indent, accuracy, two charts,
- * and the last complete days.
- *
- * Only numbers that are complete are shown. A figure whose data is missing or
- * not final is left out, or says so in words, rather than printed as a zero
- * or a dash. Every figure has an (i) with what it is and what it is made from.
- *
- * Accuracy, the error chart and the day table come from the same scorecard
- * call, with the same period, as the Scorecard page, so the two pages always
- * show the same numbers.
- *
- * Wording lives in the JSX and the DAY_COLS table below, so renaming a column
- * or a figure is a one-line change.
- */
 import React, { useEffect, useMemo, useState } from 'react';
 import {
     AlertTriangle, ArrowRight, BrainCircuit, CalendarDays, ChartColumn, ChartLine,
@@ -25,9 +10,10 @@ import { addDays } from '../services/dateUtils';
 import { isPadIndent } from '../services/indentPadParser';
 import {
     getScorecard, fulfilmentPct, biasPct, toIsoDate,
-    type Scorecard, type ScorecardDay,
+    type Scorecard,
 } from '../services/feedbackService';
 import { InfoTip, TipRow, TipRows } from './InfoTip';
+import { DeliveryHistoryTable } from './DeliveryHistoryTable';
 import {
     BoxKey, DifferenceChart, LineKey, ReceivedChart, SERIES,
     type DifferenceDay, type ReceivedDay,
@@ -55,9 +41,6 @@ interface Props {
 /** Quintals in Indian grouping, the way the mill reads them: 1,27,525. */
 const qtl = (v: number) => Math.round(v).toLocaleString('en-IN');
 const pct = (v: number) => `${v.toFixed(1)}%`;
-/** Signed share, as the Scorecard page prints it: +3.1%, -5.2%. */
-const signedPct = (part: number, whole: number) =>
-    whole > 0 && Number.isFinite(part) ? `${part > 0 ? '+' : ''}${((part / whole) * 100).toFixed(1)}%` : '—';
 const signedQtl = (v: number) => `${v > 0 ? '+' : ''}${qtl(v)}`;
 
 const DAY_MS = 86400000;
@@ -222,75 +205,6 @@ const direction = (p: number | null) => {
         : p > 0 ? `overall ${v}% more than required` : `overall ${v}% less than required`;
 };
 
-const missTone = (v: number) => (v < 0 ? 'text-red-600' : 'text-amber-700');
-
-/** A name with its series colour beside it; the colour never goes on the text. */
-const Who: React.FC<{ color: string; children: React.ReactNode }> = ({ color, children }) => (
-    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
-        <span aria-hidden="true" className="w-2 h-2 rounded-full" style={{ background: color }} />
-        {children}
-    </span>
-);
-
-// ── The day table ────────────────────────────────────────────────────────────
-
-interface DayCol {
-    head: string;
-    info: React.ReactNode;
-    cell: (d: ScorecardDay) => React.ReactNode;
-    /** Tint for the column's cells, and for its heading. */
-    className?: string;
-    headClass?: string;
-}
-
-const INFO = {
-    required: <p>Cane the mill needed that day: the crushing target, adjusted for cane already in the yard above the standard stock.</p>,
-    plantIndent: <p>Indent placed by the plant team for that day, gate and all centres.</p>,
-    actualReceipt: <p>Cane that actually arrived against the Plant Indent, over the four days it takes to come in.</p>,
-    mlIndent: <p>Indent the app worked out for that day.</p>,
-    mlArrival: <>
-        <p>Cane that would have arrived if the plant team had indented the Model Predicted figure.</p>
-        <p>Model Predicted Indent × the share of the Plant Indent that arrived, centre by centre, that day.</p>
-    </>,
-};
-
-const DAY_COLS: DayCol[] = [
-    { head: 'Required', info: INFO.required, cell: d => qtl(d.requirement) },
-    { head: 'Plant Indent', info: INFO.plantIndent, cell: d => qtl(d.ordered) },
-    { head: 'Actual Receipt', info: INFO.actualReceipt, cell: d => qtl(d.arrived) },
-    {
-        head: 'Plant Indent Error %',
-        info: <>
-            <p>(Actual Receipt − Required) ÷ Required.</p>
-            <p>Minus: less cane came than required. Plus: more came.</p>
-        </>,
-        cell: d => <span className={missTone(d.plantMiss)}>{signedPct(d.plantMiss, d.requirement)}</span>,
-        className: 'bg-emerald-50/70',
-        headClass: 'bg-emerald-50',
-    },
-    { head: 'Model Predicted Indent', info: INFO.mlIndent, cell: d => qtl(d.appOrdered) },
-    { head: 'Model Arrival', info: INFO.mlArrival, cell: d => qtl(d.appArrived) },
-    {
-        head: 'Model Error %',
-        info: <>
-            <p>(Model Arrival − Required) ÷ Required.</p>
-            <p>Minus: less cane than required. Plus: more.</p>
-        </>,
-        cell: d => <span className={missTone(d.appMiss)}>{signedPct(d.appMiss, d.requirement)}</span>,
-        className: 'bg-indigo-50/70',
-        headClass: 'bg-indigo-50',
-    },
-    {
-        head: 'Predominant',
-        info: <p>Which one came closer to Required that day.</p>,
-        cell: d => d.winner === 'app'
-            ? <Who color={SERIES.ml}>Model Predicted</Who>
-            : d.winner === 'plant'
-                ? <Who color={SERIES.plant}>Plant Indent</Who>
-                : <span className="text-slate-500">Level</span>,
-    },
-];
-
 // ── The indent lifecycle table ───────────────────────────────────────────────
 
 /** One day of an indent's cane: arrived (in the purchase file), expected, or not known. */
@@ -327,8 +241,6 @@ const D_COLS: { head: string; info: string }[] = [
     { head: 'D4+', info: 'Cane that came three or more days after the delivery date.' },
 ];
 
-/** Days shown in the table. */
-const TABLE_DAYS = 7;
 /** Below this many complete days the Scorecard names no winner; said here too. */
 const MIN_DAYS = 10;
 /** Days shown in the cane received chart. */
@@ -557,21 +469,24 @@ export const DashboardSummary: React.FC<Props> = (props) => {
     // ── Scorecard: the same call and period as the Scorecard page opens with ──
     const [score, setScore] = useState<Scorecard | null>(null);
     const [scoreError, setScoreError] = useState<string | null>(null);
+    const scoreStart = isoOf(seasonStart) ?? season?.start ?? (files.firstPurchase || null);
     useEffect(() => {
         if (!token) return;
         let cancelled = false;
         const today = new Date();
-        getScorecard(token, addDays(today, -30), addDays(today, 7), 'improved')
+        const from = scoreStart ? new Date(scoreStart + 'T12:00:00') : addDays(today, -30);
+        const minimumEnd = addDaysIso(todayIso, 7);
+        const through = files.lastIndent > minimumEnd ? files.lastIndent : minimumEnd;
+        getScorecard(token, from, new Date(through + 'T12:00:00'), 'improved')
             .then(s => { if (!cancelled) { setScore(s); setScoreError(null); } })
             .catch(e => { if (!cancelled) setScoreError(e?.message || 'Could not load the scorecard'); });
         return () => { cancelled = true; };
-    }, [token]);
+    }, [token, scoreStart, files.lastIndent, todayIso, indentData?.lastUpdated, purchaseData?.lastUpdated]);
 
     const o = score?.overall;
     const scoredDays = o?.days ?? 0;
-    const daysShown = (score?.byDay ?? []).slice(0, TABLE_DAYS);
+    const daysShown = score?.historyByDay ?? [];
     const newestScored = score?.byDay?.[0]?.deliveryDate ? String(score.byDay[0].deliveryDate).slice(0, 10) : null;
-    const oldestScored = score?.byDay?.length ? String(score.byDay[score.byDay.length - 1].deliveryDate).slice(0, 10) : null;
     const lastComplete = files.lastPurchase ? addDaysIso(files.lastPurchase, -3) : null;
     const closedDate = lastComplete && lastComplete >= files.firstPurchase && (!season || lastComplete >= season.start)
         ? lastComplete : null;
@@ -584,9 +499,10 @@ export const DashboardSummary: React.FC<Props> = (props) => {
         { label: 'Actual receipt', value: closedReceipts ? closedReceipts.reduce((sum, qty) => sum + qty, 0) : null },
         { label: 'Plant team indent', value: files.indentByDay.get(closedDate) ?? null },
     ] : [];
-    const periodLine = o && scoredDays > 0 && oldestScored && newestScored
-        ? `${scoredDays} complete day${scoredDays === 1 ? '' : 's'}, ${day(oldestScored)} – ${day(newestScored)}${scoredDays < MIN_DAYS ? ' (too few to judge yet)' : ''}`
-        : undefined;
+    const periodLine = [
+        scoreStart && `Season from ${day(scoreStart)}`,
+        newestScored && `${scoredDays} comparable day${scoredDays === 1 ? '' : 's'} through ${day(newestScored)}`,
+    ].filter(Boolean).join(' · ');
 
     const diffDays = useMemo<DifferenceDay[]>(() =>
         (score?.byDay ?? [])
@@ -791,6 +707,11 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                             </div>
                         </>}
                     </div>
+                    {runOld && ((purchaseBehind !== null && purchaseBehind > 0) || files.yard?.date !== todayIso) && (
+                        <p className="mt-3 text-xs leading-normal text-slate-600">
+                            The {day(todayIso)} calculation needs receipts through {day(yesterdayIso)} and the {day(todayIso)} yard balances.
+                        </p>
+                    )}
                     <div className="dashboard-inset dashboard-closed mt-4 p-3.5">
                         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                             <h3 className="text-sm font-bold text-slate-900">
@@ -819,11 +740,10 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                     <PanelHead
                         icon={Target}
                         tone="slate"
-                        title="Accuracy, last 30 days"
+                        title="Season accuracy"
                         sub={periodLine}
                         info={<>
-                            <p>How close each indent came to the Required cane, on days whose cane has finished arriving.</p>
-                            <p>Only dates whose centre results cover the full requirement are scored. The current method includes historical replays where an issued forecast is unavailable.</p>
+                            <p>Compares the model and plant on closed days and centres with enough data to calculate both results. Coverage appears alongside partially compared days.</p>
                         </>}
                     />
                     <div className="mt-5 flex-1 flex flex-col">
@@ -832,7 +752,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                         ) : !score ? (
                             <Loading />
                         ) : !o || scoredDays === 0 ? (
-                            <Muted>No delivery days with full comparison coverage yet.</Muted>
+                            <Muted>No comparable delivery days yet.</Muted>
                         ) : (() => {
                             const plantAcc = fulfilmentPct(o.plantAbsError, o.requirement);
                             const appAcc = fulfilmentPct(o.appAbsError, o.requirement);
@@ -846,7 +766,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                             value={pct(plantAcc)}
                                             sub={direction(biasPct(o.plantBias, o.requirement))}
                                             info={<>
-                                                <p>How close the cane that actually arrived came to the Required cane, over {scoredDays} complete days.</p>
+                                                <p>How close the cane that actually arrived came to the Required cane, over {scoredDays} comparable days.</p>
                                                 <TipRows>
                                                     <TipRow label="Required" value={qtl(o.requirement)} />
                                                     <TipRow label="Actual Receipt" value={qtl(o.arrived)} />
@@ -867,7 +787,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                                 <p>The same measure if the plant team had indented the Model Predicted figure.</p>
                                                 <TipRows>
                                                     <TipRow label="Required" value={qtl(o.requirement)} />
-                                                    <TipRow label="Model Arrival" value={qtl(o.appArrived)} />
+                                                    <TipRow label="Model Receipt (Expected)" value={qtl(o.appArrived)} />
                                                     <TipRow label="Daily misses added up" value={qtl(o.appAbsError)} />
                                                 </TipRows>
                                                 <p>Model Arrival = Model Predicted Indent × the share of the Plant Indent that arrived, centre by centre, each day.</p>
@@ -875,6 +795,23 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                             </>}
                                         />
                                     )}
+                                </div>
+                                <div className="dashboard-inset mt-4 px-4 py-3">
+                                    <h3 className="mb-2.5 text-xs font-semibold text-slate-700">Totals for {scoredDays} comparable day{scoredDays === 1 ? '' : 's'} · qtl</h3>
+                                    <dl className="dashboard-totals">
+                                        {[
+                                            ['Requirement', o.requirement],
+                                            ['Plant Indent', o.ordered],
+                                            ['Model Indent', o.appOrdered],
+                                            ['Receipt', o.arrived],
+                                            ['Model Receipt (Expected)', o.appArrived],
+                                        ].map(([label, value]) => (
+                                            <div className="flex min-w-0 flex-col" key={label}>
+                                                <dt className="text-xs font-medium text-slate-600">{label}</dt>
+                                                <dd className="mt-auto pt-1 font-bold tabular-nums text-slate-900">{qtl(Number(value))}</dd>
+                                            </div>
+                                        ))}
+                                    </dl>
                                 </div>
                             </>;
                         })()}
@@ -1071,16 +1008,12 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                 </section>
             )}
 
-            {/* ── Last complete days ── */}
             <section className={`${PANEL} min-w-0 p-5 sm:p-6`}>
                 <PanelHead
                     icon={CalendarDays}
                     tone="slate"
-                    title={`Last ${TABLE_DAYS} complete days`}
-                    info={<>
-                        <p>Delivery days whose cane has finished arriving. Cane keeps arriving for three days after the delivery date{lastComplete ? `, so with cane receipts up to ${day(files.lastPurchase)} the last complete day is ${day(lastComplete)}` : ''}.</p>
-                        <p>Same numbers as the Scorecard page, which has every day and every centre.</p>
-                    </>}
+                    title="Season delivery history"
+                    sub={scoreStart ? `From ${day(scoreStart)} · qtl` : undefined}
                     right={
                         <button onClick={onOpenScorecard} className={LINK}>
                             Full scorecard <ArrowRight size={15} aria-hidden="true" />
@@ -1093,45 +1026,9 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                     ) : !score ? (
                         <Loading />
                     ) : daysShown.length === 0 ? (
-                        <Muted>No complete days yet.</Muted>
+                        <Muted>No delivery records yet.</Muted>
                     ) : (
-                        <div className="dashboard-table-scroll" role="region" aria-label="Complete delivery days table" tabIndex={0}>
-                            <table className="dashboard-table w-full text-sm">
-                                <thead>
-                                    <tr className="text-xs font-semibold text-slate-600">
-                                        <th className="px-3 py-2.5 text-left whitespace-nowrap bg-slate-50 rounded-l-lg">
-                                            <span className="inline-flex items-center gap-1">
-                                                Date
-                                                <InfoTip title="Date"><p>Delivery date: the day the cane was wanted. The indent for it is placed three days before.</p></InfoTip>
-                                            </span>
-                                        </th>
-                                        {DAY_COLS.map((c, i) => (
-                                            <th
-                                                key={c.head}
-                                                className={`px-3 py-2.5 text-right whitespace-nowrap ${c.headClass ?? 'bg-slate-50'} ${i === DAY_COLS.length - 1 ? 'rounded-r-lg' : ''}`}
-                                            >
-                                                <span className="inline-flex items-center gap-1 justify-end">
-                                                    {c.head}
-                                                    <InfoTip title={c.head}>{c.info}</InfoTip>
-                                                </span>
-                                            </th>
-                                        ))}
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {daysShown.map(d => (
-                                        <tr key={String(d.deliveryDate)} className="hover:bg-slate-50">
-                                            <td className="px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap">{day(String(d.deliveryDate).slice(0, 10))}</td>
-                                            {DAY_COLS.map(c => (
-                                                <td key={c.head} className={`px-3 py-2.5 text-right tabular-nums whitespace-nowrap text-slate-800 ${c.className ?? ''}`}>
-                                                    {c.cell(d)}
-                                                </td>
-                                            ))}
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
+                        <DeliveryHistoryTable rows={daysShown} label="Season delivery history" />
                     )}
                 </div>
             </section>

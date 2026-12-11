@@ -991,7 +991,8 @@ const AppContent: React.FC = () => {
         return <HistoryPage history={calculationHistory} onNavigate={navigate} onView={handleViewHistoryItem}
             onDelete={handleDeleteHistoryItem} onLogout={handleLogout} />;
     }
-    if (page === 'variance') return <VariancePage onNavigate={navigate} onLogout={handleLogout} seasonStart={orgSettings?.seasonStartDate ?? null} />;
+    if (page === 'variance') return <VariancePage onNavigate={navigate} onLogout={handleLogout}
+        seasonStart={orgSettings?.seasonStartDate ?? null} indentRows={indentData?.data} />;
     if (page === 'help') return <HelpPage onNavigate={navigate} onLogout={handleLogout} onRaiseTicket={handleRaiseTicket} />;
 
     return (

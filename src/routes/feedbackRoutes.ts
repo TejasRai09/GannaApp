@@ -1,3 +1,4 @@
+import { deliveryHistory, type SavedDay, type UploadedDay } from '../domain/scorecardHistory';
 import { Router } from 'express';
 import { pool } from '../db';
 import { auditFromReq } from '../services/auditLog';
@@ -364,14 +365,16 @@ type ScorecardView = 'improved' | 'asran' | 'replay';
 const scorecardView = (value: unknown): ScorecardView =>
   value === 'improved' || value === 'replay' ? value : 'asran';
 
+const sqlDeliveryDay = (column: string) => `CASE
+  WHEN TRIM(${column}) REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN STR_TO_DATE(LEFT(TRIM(${column}),10),'%Y-%m-%d')
+  WHEN TRIM(${column}) LIKE '%/%' THEN STR_TO_DATE(TRIM(${column}),'%d/%m/%Y')
+  WHEN TRIM(${column}) REGEXP '^[0-9]{1,2}-[A-Za-z]' THEN STR_TO_DATE(TRIM(${column}),'%d-%b-%Y')
+  ELSE STR_TO_DATE(REPLACE(TRIM(${column}),'.','-'),'%d-%m-%Y') END`;
+
 async function scorecardSource(orgId: number, view: ScorecardView) {
   const [[cut]]: any = await pool.query(
     `SELECT DATE_FORMAT(DATE_SUB(MAX(receipt_day), INTERVAL 3 DAY), '%Y-%m-%d') AS cutoff
-       FROM (SELECT CASE
-              WHEN TRIM(jt.pd) REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN STR_TO_DATE(LEFT(TRIM(jt.pd),10),'%Y-%m-%d')
-              WHEN TRIM(jt.pd) LIKE '%/%' THEN STR_TO_DATE(TRIM(jt.pd),'%d/%m/%Y')
-              WHEN TRIM(jt.pd) REGEXP '^[0-9]{1,2}-[A-Za-z]' THEN STR_TO_DATE(TRIM(jt.pd),'%d-%b-%Y')
-              ELSE STR_TO_DATE(REPLACE(TRIM(jt.pd),'.','-'),'%d-%m-%Y') END AS receipt_day
+       FROM (SELECT ${sqlDeliveryDay('jt.pd')} AS receipt_day
                FROM org_data_files f,
                     JSON_TABLE(f.data_json,'$[*]' COLUMNS (pd VARCHAR(32) PATH '$."Purchase Date"')) jt
               WHERE f.org_id=? AND f.data_type='PURCHASE') AS valid_days
@@ -389,8 +392,17 @@ async function scorecardSource(orgId: number, view: ScorecardView) {
                 WHERE r.org_id = ? AND r.method = 'nowcast'
                   AND NOT EXISTS (SELECT 1 FROM indent_ledger l
                                    WHERE l.org_id = r.org_id AND l.delivery_date = r.delivery_date
-                                     AND l.method = 'nowcast')) AS src`,
-        params: [orgId, orgId] as any[],
+                                     AND l.method = 'nowcast' AND l.app_indent IS NOT NULL)
+                UNION ALL
+               SELECT ${base}, ml_maturity FROM indent_ledger h
+                WHERE h.org_id = ? AND (h.method IS NULL OR h.method <> 'nowcast')
+                  AND NOT EXISTS (SELECT 1 FROM rerun_ledger r
+                                   WHERE r.org_id = h.org_id AND r.delivery_date = h.delivery_date
+                                     AND r.method = 'nowcast' AND r.app_indent IS NOT NULL)
+                  AND NOT EXISTS (SELECT 1 FROM indent_ledger l
+                                   WHERE l.org_id = h.org_id AND l.delivery_date = h.delivery_date
+                                     AND l.method = 'nowcast' AND l.app_indent IS NOT NULL)) AS src`,
+        params: [orgId, orgId, orgId],
       }
     : { sql: 'indent_ledger', params: [] as any[] };
   return { source, cutoffDate };
@@ -493,18 +505,19 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
       [...source.params, user.orgId, from, to, cutoffDate]
     );
 
-    const [fullDays]: any = await pool.query(
-      `SELECT DATE_FORMAT(delivery_date, '%Y-%m-%d') AS day, SUM(requirement) AS required
+    const [forecastDays]: any = await pool.query(
+      `SELECT DATE_FORMAT(delivery_date, '%Y-%m-%d') AS day,
+              SUM(GREATEST(requirement, 0)) AS required, SUM(app_indent) AS app_ordered
          FROM ${source.sql}
-        WHERE org_id=? AND delivery_date BETWEEN ? AND ? AND delivery_date <= ?
-          AND requirement > 0 AND app_indent IS NOT NULL
+        WHERE org_id=? AND delivery_date BETWEEN ? AND ? AND app_indent IS NOT NULL
         GROUP BY delivery_date`,
-      [...source.params, user.orgId, from, to, cutoffDate],
+      [...source.params, user.orgId, from, to],
     );
-    const fullRequirement = new Map<string, number>(fullDays.map((r: any) => [r.day, Number(r.required)]));
+    const forecasts = new Map<string, SavedDay>(forecastDays.map((r: any) =>
+      [r.day, { requirement: num(r.required), appOrdered: num(r.app_ordered) }]));
     const n = (v: any): number => (v === null || v === undefined ? 0 : Number(v));
 
-    const byDay = byDayRaw.filter((d: any) => Math.abs(n(d.requirement) - (fullRequirement.get(d.delivery_date) ?? -1)) < 0.01).map((d: any) => {
+    const byDay = byDayRaw.map((d: any) => {
       const requirement = n(d.requirement);
       const arrived = n(d.arrived);
       const appArrivedV = n(d.app_arrived);
@@ -605,7 +618,7 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
     // The dashboard compares the forecast made before arrivals with the full
     // mill totals. This sum includes every forecast centre, even when it had
     // no plant order and was excluded from the accuracy calculation above.
-    const [forecastByDay] = await pool.query(
+    const [forecastByDay]: any = await pool.query(
       `SELECT DATE_FORMAT(delivery_date, '%Y-%m-%d') AS deliveryDate,
               SUM(app_expected_arrival) AS expected, 'saved' AS source
          FROM indent_ledger
@@ -622,8 +635,37 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
       [user.orgId, from, to, user.orgId, from, to],
     );
 
-    res.json({ ok: true, view, overall: totals, byDay, byCentre, forecastByDay, coverage: { ...coverage[0], closed_days: fullDays.length,
-      unscored_closed_days: fullDays.length - byDay.length } });
+    const [uploadedRows]: any = await pool.query(
+      `SELECT data_type, DATE_FORMAT(${sqlDeliveryDay('jt.delivery')}, '%Y-%m-%d') AS day,
+              SUM(CAST(REPLACE(COALESCE(jt.qty, jt.qty_short), ',', '') AS DECIMAL(16,4))) AS volume
+         FROM org_data_files f, JSON_TABLE(f.data_json, '$[*]' COLUMNS (
+              delivery VARCHAR(48) PATH '$."Indent Date"',
+              purchase VARCHAR(48) PATH '$."Purchase Date"',
+              qty VARCHAR(48) PATH '$."Qty in Qtls"',
+              qty_short VARCHAR(48) PATH '$."Qty"'
+         )) jt
+        WHERE f.org_id = ? AND (f.data_type = 'INDENT' OR
+              (f.data_type = 'PURCHASE' AND ${sqlDeliveryDay('jt.purchase')} < DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 330 MINUTE))))
+        GROUP BY data_type, day HAVING day BETWEEN ? AND ?
+        ORDER BY day`,
+      [user.orgId, from, to],
+    );
+    const uploads = new Map<string, UploadedDay>();
+    for (const row of uploadedRows) {
+      const entry = uploads.get(row.day) ?? { ordered: null, arrived: null };
+      if (row.data_type === 'INDENT') entry.ordered = num(row.volume);
+      else entry.arrived = num(row.volume);
+      uploads.set(row.day, entry);
+    }
+    const expected = new Map<string, number>();
+    for (const row of forecastByDay) {
+      if (row.source === 'saved' || !expected.has(row.deliveryDate)) expected.set(row.deliveryDate, Number(row.expected));
+    }
+    const historyByDay = deliveryHistory(byDay, forecasts, uploads, expected, cutoffDate);
+    const closed = historyByDay.filter(d => d.closed);
+    res.json({ ok: true, view, overall: totals, byDay, byCentre, forecastByDay, historyByDay,
+      coverage: { ...coverage[0], closed_days: closed.length, unscored_closed_days: closed.filter(d => d.winner === null).length,
+        days_still_arriving: historyByDay.filter(d => !d.closed && d.ordered !== null).length } });
   } catch (err) {
     console.error('GET /api/feedback/scorecard:', err);
     res.status(500).json({ ok: false, error: 'Failed to build scorecard' });

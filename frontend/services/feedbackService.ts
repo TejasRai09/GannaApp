@@ -127,6 +127,7 @@ export interface ScorecardTotals {
 export interface Scorecard {
   overall: ScorecardTotals;
   byDay: ScorecardDay[];
+  historyByDay: DeliveryHistoryDay[];
   byCentre: ScorecardCentre[];
   forecastByDay?: { deliveryDate: string; expected: string | number; source: 'saved' | 'recalculated' }[];
   coverage: {
@@ -344,3 +345,4 @@ export const biasPct = (bias: number, requirement: number): number | null =>
 /** Delivered share of what was ordered. */
 export const yieldPct = (arrived: number, ordered: number): number | null =>
   ordered > 0 ? (arrived / ordered) * 100 : null;
+import type { DeliveryHistoryDay } from '../../src/domain/scorecardHistory';

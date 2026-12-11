@@ -12,6 +12,31 @@ const engine = { exports: {} };
 new Function('module', 'exports', outputFiles[0].text)(engine, engine.exports);
 const { calculateIndentRun, calculateRecommendedIndents } = engine.exports;
 
+const scorecard = { exports: {} };
+const historyBundle = buildSync({
+    entryPoints: [path.join(frontend, '..', 'src', 'domain', 'scorecardHistory.ts')],
+    bundle: true, platform: 'node', format: 'cjs', write: false,
+});
+new Function('module', 'exports', historyBundle.outputFiles[0].text)(scorecard, scorecard.exports);
+
+test('season history preserves partial comparisons, early actuals and open plant indents', () => {
+    const comparison = { deliveryDate: '2026-11-05', requirement: 80, ordered: 100, appOrdered: 120,
+        arrived: 70, appArrived: 84, plantMiss: -10, appMiss: 4, winner: 'app' };
+    const forecasts = new Map([['2026-11-05', { requirement: 100, appOrdered: 140 }]]);
+    const uploads = new Map([
+        ['2026-10-30', { ordered: 33200, arrived: 29000 }],
+        ['2026-12-14', { ordered: 98700, arrived: null }],
+    ]);
+    const [open, comparable, early] = scorecard.exports.deliveryHistory([comparison], forecasts, uploads, new Map(), '2026-12-04');
+    assert.equal(open.ordered, 98700);
+    assert.equal(open.closed, false);
+    assert.equal(open.arrived, null);
+    assert.deepEqual(comparable, { ...comparison, closed: true, coveragePct: 80 });
+    assert.equal(early.deliveryDate, '2026-10-30');
+    assert.equal(early.ordered, 33200);
+    assert.equal(early.winner, null);
+});
+
 const DAY = 86400000;
 const dateAt = (day, offset) => new Date(Date.parse(day) + offset * DAY).toISOString().slice(0, 10);
 const indent = (delivery, code = '1', qty = 100000) => ({

@@ -33,12 +33,15 @@ import {
 } from 'lucide-react';
 import { DifferenceChart, LineKey, SERIES, type DifferenceDay } from '../components/DashboardCharts';
 import { InfoTip } from '../components/InfoTip';
+import { DELIVERY_COLUMNS, DeliveryCells, DeliveryHead, DeliveryHistoryTable, deliverySheetRow } from '../components/DeliveryHistoryTable';
+import type { DeliveryFigures } from '../../src/domain/scorecardHistory';
 import { Header } from '../components/common/Header';
 import { useAuth } from '../context/AuthContext';
 import { addDays, formatDateGB } from '../services/dateUtils';
+import { parseBusinessDay, recordField } from '../../src/domain/operatingData';
 import {
-    getScorecard, getScorecardRows, fulfilmentPct, biasPct,
-    type Scorecard, type ScorecardDay, type ScorecardRow,
+    getScorecard, getScorecardRows, fulfilmentPct, biasPct, toIsoDate,
+    type Scorecard, type ScorecardRow,
 } from '../services/feedbackService';
 import { downloadXlsx, type XlsxColumn } from '../services/xlsxWriter';
 import type { Page } from '../App';
@@ -47,6 +50,7 @@ import './variance.css';
 
 interface Props {
     seasonStart: string | null;
+    indentRows?: object[];
     onNavigate: (p: Page) => void;
     onLogout: () => void;
 }
@@ -61,27 +65,6 @@ const fmt = (v: number | null | undefined, dp = 0) =>
 
 const shortDay = (iso: string) =>
     new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-
-/** Signed quantity with an explicit sign, so short and over never look alike. */
-const fmtSigned = (v: number) =>
-    !Number.isFinite(v) ? '—' : `${v > 0 ? '+' : ''}${Math.round(v).toLocaleString('en-IN')}`;
-
-/** a / b, or null when b is not a usable denominator. */
-const ratio = (a: number, b: number): number | null => (Number.isFinite(a) && b > 0 ? a / b : null);
-
-/** Signed percentage, one decimal. */
-const fmtPctSigned = (v: number | null) =>
-    v === null || !Number.isFinite(v) ? '—' : `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`;
-
-/** Column header: its name, and under it the column number and how it is worked out. */
-const ColHead: React.FC<{ name: string; formula: string; className?: string; title?: string }> = ({ name, formula, className = '', title }) => (
-    <th className={`px-3 py-2 text-right font-semibold align-bottom ${className}`} title={title}>
-        <div>{name}</div>
-        <div className="text-[10px] font-normal normal-case text-slate-400 whitespace-nowrap">{formula}</div>
-    </th>
-);
-
-const missTone = (v: number) => (v < 0 ? 'text-red-600' : 'text-amber-700');
 
 const num = (v: any): number => (v === null || v === undefined || v === '' ? 0 : Number(v));
 
@@ -99,32 +82,23 @@ const toFigures = (r: ScorecardRow): CentreFigures => {
         appArrived: plantIndent > 0 ? appIndent * (receipt / plantIndent) : 0,
     };
 };
-const verdict = (plantErr: number, appErr: number) =>
-    Math.abs(appErr) < Math.abs(plantErr) ? 'Model Predicted' : Math.abs(plantErr) < Math.abs(appErr) ? 'Plant Indent' : 'Level';
-
 const CENTRE_COLS: XlsxColumn[] = [
-    { header: 'Delivery Date', kind: 'text', width: 13 },
     { header: 'Centre Code', kind: 'text', width: 9 },
     { header: 'Centre Name', kind: 'text', width: 24 },
     { header: 'Gate / Centre', kind: 'text', width: 10 },
-    { header: 'Required (1)', kind: 'int' },
-    { header: 'Actual Receipt (2)', kind: 'int' },
-    { header: 'Plant Indent Error (3) = (2) − (1)', kind: 'int', width: 16 },
-    { header: 'Plant Indent Error % (4) = (3) ÷ (1)', kind: 'pct', width: 16 },
-    { header: 'Plant Indent (a)', kind: 'int' },
-    { header: 'Arrival Rate (b) = (2) ÷ (a)', kind: 'pct', width: 14 },
-    { header: 'Model Predicted Indent (c)', kind: 'int' },
-    { header: 'Model Arrival (5) = (c) × (b)', kind: 'int', width: 20 },
-    { header: 'Model Error (6) = (5) − (1)', kind: 'int' },
-    { header: 'Model Error % (7) = (6) ÷ (1)', kind: 'pct' },
-    { header: 'Predominant', kind: 'text', width: 12 },
+    ...DELIVERY_COLUMNS,
 ];
-const centreSheetRow = (f: CentreFigures) => {
-    const pErr = f.receipt - f.required, aErr = f.appArrived - f.required;
-    return [f.date, f.code, f.name, f.isGate ? 'Gate' : 'Centre', f.required, f.receipt, pErr, ratio(pErr, f.required),
-        f.plantIndent, ratio(f.receipt, f.plantIndent), f.appIndent, f.appArrived, aErr, ratio(aErr, f.required), verdict(pErr, aErr)];
+const centreDelivery = (f: CentreFigures): DeliveryFigures => {
+    const plantMiss = f.receipt - f.required, appMiss = f.appArrived - f.required;
+    return {
+        deliveryDate: f.date, requirement: f.required, ordered: f.plantIndent,
+        appOrdered: f.appIndent, arrived: f.receipt, appArrived: f.appArrived, plantMiss, appMiss,
+        winner: Math.abs(appMiss) < Math.abs(plantMiss) ? 'app' : Math.abs(plantMiss) < Math.abs(appMiss) ? 'plant' : 'tie',
+    };
 };
-const predominant = (w: 'app' | 'plant' | 'tie') => (w === 'app' ? 'Model Predicted' : w === 'plant' ? 'Plant Indent' : 'Level');
+const centreSheetRow = (f: CentreFigures) => [
+    f.code, f.name, f.isGate ? 'Gate' : 'Centre', ...deliverySheetRow(centreDelivery(f)),
+];
 
 /**
  * Which way the miss went. Short and over cost the mill very different things —
@@ -157,14 +131,10 @@ const AccuracyCard: React.FC<{
     </div>
 );
 
-export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStart }) => {
+export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStart, indentRows }) => {
     const { token } = useAuth();
 
-    // Opens on 30 days so every finished day with a real run is scored; a
-    // 7-day window only ever holds about five, as its last three days are
-    // still arriving.
-    const [days, setDays] = useState(30);
-    const [view, setView] = useState<'improved' | 'asran' | 'replay'>('improved');
+    const [days, setDays] = useState(0);
     const [score, setScore] = useState<Scorecard | null>(null);
     const [rows, setRows] = useState<ScorecardRow[]>([]);
     /** Delivery date shown in the By centre table, or 'all' for the period. */
@@ -174,16 +144,21 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
 
     const { from, to } = useMemo(() => {
         const today = new Date();
+        const upcoming = toIsoDate(addDays(today, 7));
+        const lastDelivery = indentRows?.reduce((latest, row) => {
+            const date = parseBusinessDay(recordField(row, 'Indent Date'));
+            return date && date > latest ? date : latest;
+        }, upcoming) ?? upcoming;
         return { from: days === 0 && seasonStart ? new Date(seasonStart + 'T12:00:00') : addDays(today, -days),
-            to: addDays(today, 7) };
-    }, [days, seasonStart]);
+            to: new Date(lastDelivery + 'T12:00:00') };
+    }, [days, seasonStart, indentRows]);
 
     const load = useCallback(async () => {
         if (!token) return;
         setLoading(true);
         setError(null);
         try {
-            const [sc, rs] = await Promise.all([getScorecard(token, from, to, view), getScorecardRows(token, from, to, view)]);
+            const [sc, rs] = await Promise.all([getScorecard(token, from, to, 'improved'), getScorecardRows(token, from, to, 'improved')]);
             setScore(sc);
             setRows(rs.rows);
         } catch (e: any) {
@@ -191,7 +166,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
         } finally {
             setLoading(false);
         }
-    }, [token, from, to, view]);
+    }, [token, from, to]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -213,35 +188,21 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
         return [...by.values()].sort((x, y) => y.required - x.required);
     }, [figures, centreDate]);
 
-    const iso = (dt: Date) => dt.toISOString().slice(0, 10);
+    const iso = toIsoDate;
     const [downloading, setDownloading] = useState(false);
     // Whole scorecard: centre by date, day totals, and what the columns mean.
     const downloadExcel = useCallback(() => {
         if (!score) return;
         setDownloading(true);
         try {
-            const dayCols: XlsxColumn[] = [
-                { header: 'Delivery Date', kind: 'text', width: 13 },
-                { header: 'Required (1)', kind: 'int' },
-                { header: 'Actual Receipt (2)', kind: 'int' },
-                { header: 'Plant Indent Error (3) = (2) − (1)', kind: 'int', width: 16 },
-                { header: 'Plant Indent Error % (4) = (3) ÷ (1)', kind: 'pct', width: 16 },
-                { header: 'Model Arrival (5)', kind: 'int', width: 18 },
-                { header: 'Model Error (6) = (5) − (1)', kind: 'int' },
-                { header: 'Model Error % (7) = (6) ÷ (1)', kind: 'pct' },
-                { header: 'Predominant', kind: 'text', width: 12 },
-            ];
-            const dayRows = score.byDay.map(d => [
-                String(d.deliveryDate).slice(0, 10), d.requirement, d.arrived, d.plantMiss, ratio(d.plantMiss, d.requirement),
-                d.appArrived, d.appMiss, ratio(d.appMiss, d.requirement), predominant(d.winner),
-            ]);
+            const dayRows = (score.historyByDay ?? []).map(deliverySheetRow);
             downloadXlsx(`Scorecard_${iso(from)}_to_${iso(to)}.xlsx`, [
                 { name: 'Centre wise', columns: CENTRE_COLS, rows: figures.map(centreSheetRow) },
-                { name: 'Day wise', columns: dayCols, rows: dayRows },
+                { name: 'Day wise', columns: DELIVERY_COLUMNS, rows: dayRows },
                 { name: 'About', columns: [{ header: 'Item', kind: 'text', width: 22 }, { header: 'Value', kind: 'text', width: 90 }], rows: [
-                    ['Method', 'The method live since 8 Dec 2026; earlier days are a re-run on the files as they stood each morning'],
-                    ['Period', `${iso(from)} to ${iso(to)}; only delivery days whose cane has finished arriving`],
-                    ['Model Arrival', "The Model Predicted Indent times the share of the plant indent that actually arrived"],
+                    ['Method', 'Published forecasts and historical replays. Comparisons use centres with linked orders and receipts.'],
+                    ['Period', `${iso(from)} to ${iso(to)}. Open delivery dates show the inputs available so far.`],
+                    ['Model Receipt (Expected)', 'Model Indent × observed arrival rate on comparable days. A saved or recalculated forecast is shown on other dates when available.'],
                 ] },
             ]);
         } catch (e: any) {
@@ -298,7 +259,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                             <h1 id="scorecard-title">Variance &amp; Scorecard</h1>
                             <InfoTip title="How the scorecard works" onDark>
                                 <p>Both orders are measured against the mill’s cane requirement. The model indent is scored at the arrival rate observed that day.</p>
-                                <p>Days before 8 Dec 2026 use a re-run of the current method on the files available each morning.</p>
+                                <p>History uses available published forecasts and historical replays. Partial comparisons show their coverage alongside the date.</p>
                             </InfoTip>
                         </div>
                         <p>Compare plant and model indents against the mill’s cane requirement.</p>
@@ -310,14 +271,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                                 <option value={7}>Last 7 days</option>
                                 <option value={30}>Last 30 days</option>
                                 <option value={90}>Last 90 days</option>
-                                {seasonStart && <option value={0}>Whole season</option>}
-                            </select>
-                            <select aria-label="Forecast source" value={view}
-                                onChange={e => setView(e.target.value as typeof view)}
-                                className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium">
-                                <option value="improved">Current method + replay</option>
-                                <option value="asran">Forecasts as issued</option>
-                                <option value="replay">Historical replay only</option>
+                                <option value={0}>Whole season</option>
                             </select>
                         </div>
                         <button
@@ -351,7 +305,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                             <span className="scorecard-panel-icon"><Target size={18} aria-hidden="true" /></span>
                             <div>
                                 <h2 id="scorecard-accuracy" className="dashboard-panel-title">Indent accuracy</h2>
-                                <p>How closely each indent met the requirement</p>
+                                <p>{seasonStart && days === 0 ? `Season from ${shortDay(seasonStart)} · ` : ''}{scoredDays} comparable days</p>
                             </div>
                         </div>
 
@@ -412,55 +366,16 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                     </section>
                 </div>
 
-                {/* Day by day — the unit the verdict rests on */}
-                {score && score.byDay.length > 0 && (
+                {!!score?.historyByDay?.length && (
                     <section className="dashboard-panel scorecard-panel" aria-labelledby="scorecard-days">
                         <div className="scorecard-panel-head">
                             <span className="scorecard-panel-icon"><CalendarDays size={18} aria-hidden="true" /></span>
                             <div>
                                 <h2 id="scorecard-days" className="dashboard-panel-title">Day by day</h2>
-                                <p>Daily totals for fully scored delivery dates · qtl</p>
-                                {!!score?.coverage.unscored_closed_days && <p>{score.coverage.unscored_closed_days} closed day(s) excluded because the comparison does not cover the full requirement.</p>}
+                                <p>Delivery history from {shortDay(iso(from))} · qtl</p>
                             </div>
                         </div>
-                        <div className="dashboard-table-scroll scorecard-scroll max-h-[460px]" tabIndex={0} role="region" aria-labelledby="scorecard-days">
-                            <table className="dashboard-table scorecard-table w-full text-sm text-left">
-                                <thead className="text-xs text-slate-600 uppercase bg-slate-50 sticky top-0 border-b">
-                                    <tr>
-                                        <th className="px-3 py-2 font-semibold align-bottom">Delivery Date</th>
-                                        <ColHead name="Required" formula="(1)" title="Cane the mill needed: target minus yard above standard" />
-                                        <ColHead name="Actual Receipt" formula="(2)" title="Cane that actually arrived against the plant indent" />
-                                        <ColHead name="Plant Indent Error" formula="(3) = (2) − (1)" className="bg-emerald-50" />
-                                        <ColHead name="Plant Indent Error %" formula="(4) = (3) ÷ (1)" className="bg-emerald-50" />
-                                        <ColHead name="Model Arrival" formula="(5)" title="Cane the Model Predicted Indent would have brought had the plant indented it, at each centre's arrival rate that day" />
-                                        <ColHead name="Model Error" formula="(6) = (5) − (1)" className="bg-indigo-50" />
-                                        <ColHead name="Model Error %" formula="(7) = (6) ÷ (1)" className="bg-indigo-50" />
-                                        <th className="px-3 py-2 text-right font-semibold align-bottom">Predominant</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {score.byDay.map((d: ScorecardDay) => {
-                                        return (
-                                            <tr key={d.deliveryDate} className="border-b border-slate-100 hover:bg-slate-50">
-                                                <td className="px-3 py-2.5 whitespace-nowrap text-slate-600 font-medium">{formatDateGB(d.deliveryDate)}</td>
-                                                <td className="px-3 py-2.5 text-right font-semibold text-slate-800">{fmt(d.requirement)}</td>
-                                                <td className="px-3 py-2.5 text-right text-slate-700">{fmt(d.arrived)}</td>
-                                                <td className={`px-3 py-2.5 text-right font-semibold bg-emerald-50/50 ${missTone(d.plantMiss)}`}>{fmtSigned(d.plantMiss)}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${missTone(d.plantMiss)}`}>{fmtPctSigned(ratio(d.plantMiss, d.requirement))}</td>
-                                                <td className="px-3 py-2.5 text-right text-slate-700">{fmt(d.appArrived)}</td>
-                                                <td className={`px-3 py-2.5 text-right font-semibold bg-indigo-50/50 ${missTone(d.appMiss)}`}>{fmtSigned(d.appMiss)}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${missTone(d.appMiss)}`}>{fmtPctSigned(ratio(d.appMiss, d.requirement))}</td>
-                                                <td className="px-3 py-2.5 text-right text-xs">
-                                                    {d.winner === 'app' && <span className="text-indigo-700 font-semibold">Model Predicted</span>}
-                                                    {d.winner === 'plant' && <span className="text-emerald-700 font-semibold">Plant Indent</span>}
-                                                    {d.winner === 'tie' && <span className="text-slate-400">Level</span>}
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        </div>
+                        <DeliveryHistoryTable rows={score.historyByDay} label="Day by day delivery history" />
                     </section>
                 )}
 
@@ -499,37 +414,17 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                                 <thead className="text-xs text-slate-600 uppercase bg-slate-50 sticky top-0 border-b">
                                     <tr>
                                         <th className="px-3 py-2 font-semibold align-bottom">Centre</th>
-                                        <ColHead name="Required" formula="(1)" />
-                                        <ColHead name="Actual Receipt" formula="(2)" />
-                                        <th className="px-3 py-2 text-right font-semibold align-bottom" title="Share of the plant indent that arrived">Arrival Rate</th>
-                                        <ColHead name="Plant Indent Error" formula="(3) = (2) − (1)" className="bg-emerald-50" />
-                                        <ColHead name="Plant Indent Error %" formula="(4) = (3) ÷ (1)" className="bg-emerald-50" />
-                                        <ColHead name="Model Arrival" formula="(5)" />
-                                        <ColHead name="Model Error" formula="(6) = (5) − (1)" className="bg-indigo-50" />
-                                        <ColHead name="Model Error %" formula="(7) = (6) ÷ (1)" className="bg-indigo-50" />
+                                        <DeliveryHead />
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {centreTable.map(c => {
-                                        const plantErr = c.receipt - c.required, appErr = c.appArrived - c.required;
-                                        const rate = ratio(c.receipt, c.plantIndent);
-                                        return (
-                                            <tr key={c.code} className="border-b border-slate-100 hover:bg-slate-50">
-                                                <td className="px-3 py-2.5 font-medium text-slate-800">
-                                                    {c.name}
-                                                    {c.isGate && <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 font-semibold">GATE</span>}
-                                                </td>
-                                                <td className="px-3 py-2.5 text-right text-slate-700">{fmt(c.required)}</td>
-                                                <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.receipt)}</td>
-                                                <td className="px-3 py-2.5 text-right text-sky-800">{rate === null ? '—' : `${(rate * 100).toFixed(0)}%`}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${missTone(plantErr)}`}>{fmtSigned(plantErr)}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-emerald-50/50 ${missTone(plantErr)}`}>{fmtPctSigned(ratio(plantErr, c.required))}</td>
-                                                <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.appArrived)}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${missTone(appErr)}`}>{fmtSigned(appErr)}</td>
-                                                <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${missTone(appErr)}`}>{fmtPctSigned(ratio(appErr, c.required))}</td>
-                                            </tr>
-                                        );
-                                    })}
+                                    {centreTable.map(c => (
+                                        <tr key={c.code} className="border-b border-slate-100">
+                                            <td className="px-3 py-2.5 font-medium text-slate-800 whitespace-nowrap">{c.name}</td>
+                                            <td className="px-3 py-2.5 whitespace-nowrap">{centreDate === 'all' ? 'All dates' : formatDateGB(centreDate)}</td>
+                                            <DeliveryCells row={centreDelivery(c)} />
+                                        </tr>
+                                    ))}
                                 </tbody>
                             </table>
                         </div>
