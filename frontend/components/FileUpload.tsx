@@ -12,9 +12,10 @@ interface FileUploadProps {
     onViewAndEditClick?: () => void;
     isAppendable?: boolean;
     isReadOnly?: boolean;
+    accept?: string;
 }
 
-export const FileUpload: React.FC<FileUploadProps> = ({ label, onFileSelect, onManualAppend, storedData, onViewAndEditClick, isAppendable = false, isReadOnly = false }) => {
+export const FileUpload: React.FC<FileUploadProps> = ({ label, onFileSelect, onManualAppend, storedData, onViewAndEditClick, isAppendable = false, isReadOnly = false, accept = '.csv' }) => {
     const replaceInputRef = useRef<HTMLInputElement>(null);
 
     const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>, handler: (file: File) => void) => {
@@ -79,7 +80,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({ label, onFileSelect, onM
                         </button>
                     )}
                 </div>
-                <input type="file" ref={replaceInputRef} onChange={(e) => handleFileChange(e, onFileSelect)} accept=".csv" className="hidden" disabled={isReadOnly}/>
+                <input type="file" ref={replaceInputRef} onChange={(e) => handleFileChange(e, onFileSelect)} accept={accept} className="hidden" disabled={isReadOnly}/>
             </div>
         );
     }
@@ -92,9 +93,9 @@ export const FileUpload: React.FC<FileUploadProps> = ({ label, onFileSelect, onM
             >
                 <Upload className="h-8 w-8 text-slate-400 mb-2" />
                 <p className="text-sm font-semibold text-slate-700">{label}</p>
-                <p className="text-xs text-slate-500">Click to upload a .csv file</p>
+                <p className="text-xs text-slate-500">Click to upload {accept === '.csv' ? 'a .csv file' : 'an .xlsx or .csv file'}</p>
             </div>
-             <input type="file" ref={replaceInputRef} onChange={(e) => handleFileChange(e, onFileSelect)} accept=".csv" className="hidden" disabled={isReadOnly} />
+             <input type="file" ref={replaceInputRef} onChange={(e) => handleFileChange(e, onFileSelect)} accept={accept} className="hidden" disabled={isReadOnly} />
         </div>
     );
 };

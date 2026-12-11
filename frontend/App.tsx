@@ -29,7 +29,7 @@ import { createTicket, fetchAllTickets, fetchMyOrgTickets, updateTicketStatus } 
 import type { Bonding, Indent, Purchase, CalculationRun, StoredData, User, SupportTicket, SupportTicketStatus, CalculationInputs, Constraint, YardBalanceRow } from './types';
 import { generateId } from './utils/utils';
 import { isSameDay, parseDate, addDays } from './services/dateUtils';
-import { parseIndentPad, isPadIndent } from './services/indentPadParser';
+import { parseIndentPad, parseIndentPadGrid, isPadIndent } from './services/indentPadParser';
 
 export type Page = 'home' | 'login' | 'signup' | 'dashboard' | 'calculator' | 'history' | 'help' | 'superadmin' | 'team' | 'pricing' | 'branding' | 'variance' | 'audit';
 export type DataType = 'bonding' | 'indent' | 'purchase';
@@ -634,42 +634,35 @@ const AppContent: React.FC = () => {
         });
     };
 
-    const handleFileUpdate = (kind: DataType, setter: (data: StoredData<any> | null) => void, file: File) => {
+    const handleFileUpdate = async (kind: DataType, setter: (data: StoredData<any> | null) => void, file: File) => {
         if (!token) return;
-        const reader = new FileReader();
-        reader.onload = async (e) => {
-            try {
-                const text = e.target?.result as string;
-                let parsedData: any[];
-                let padNote: string | null = null;
-                const firstLine = text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0] || '';
+        try {
+            let pad: ReturnType<typeof parseIndentPad> = null;
+            let parsedData: any[];
+            if (kind === 'indent' && /\.xlsx$/i.test(file.name)) {
+                const { readSheet } = await import('read-excel-file/browser');
+                pad = parseIndentPadGrid(await readSheet(file));
+                if (!pad) throw new Error('The first sheet must contain the Daily Indent Pad with dated centre quantities.');
+                parsedData = pad.rows;
+            } else {
+                const content = await file.text();
+                const firstLine = content.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0];
                 if (kind === 'indent' && !/indent date/i.test(firstLine)) {
-                    // No "Indent Date" column: the Daily Indent Pad, saved from Excel as CSV.
-                    const pad = parseIndentPad(text);
-                    if (!pad) throw new Error("this is neither the indent export (with an 'Indent Date' column) nor the Daily Indent Pad saved as CSV");
+                    pad = parseIndentPad(content);
+                    if (!pad) throw new Error('Choose the Daily Indent Pad (.xlsx or .csv) or a CSV with an Indent Date column.');
                     parsedData = pad.rows;
-                    const fmtIso = (iso: string | null) => iso ? new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '-';
-                    padNote = `Daily Indent Pad read: ${pad.centres} centres, ${fmtIso(pad.firstDate)} to ${fmtIso(pad.lastDate)}.`;
                 } else {
-                    parsedData = parseFileContent(text);
+                    parsedData = parseFileContent(content);
                 }
-                const storedObject: StoredData<any> = {
-                    fileName: file.name,
-                    lastUpdated: new Date().toISOString(),
-                    data: parsedData
-                };
-                await saveOrgData(token, kind, file.name, parsedData);
-                setter(storedObject);
-                setActiveCalculationId(null);
-                setError(null);
-                if (padNote) setInfo(padNote);
-            } catch (err: any) {
-                setError(`Error parsing ${file.name}: ${err.message}`);
-                setter(null);
             }
-        };
-        reader.onerror = () => { setError(`Error reading file ${file.name}.`); setter(null); };
-        reader.readAsText(file);
+            await saveOrgData(token, kind, file.name, parsedData);
+            setter({ fileName: file.name, lastUpdated: new Date().toISOString(), data: parsedData });
+            setActiveCalculationId(null);
+            setError(null);
+            if (pad) setInfo(`Daily Indent Pad loaded for ${pad.centres} centres (${pad.firstDate} to ${pad.lastDate}).`);
+        } catch (err: any) {
+            setError(`Could not import ${file.name}. ${err.message}`);
+        }
     };
     
     const handleMappingFileUpload = (file: File) => {

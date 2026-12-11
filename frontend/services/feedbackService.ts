@@ -126,6 +126,7 @@ export interface Scorecard {
   overall: ScorecardTotals;
   byDay: ScorecardDay[];
   byCentre: ScorecardCentre[];
+  forecastByDay?: { deliveryDate: string; expected: string | number; source: 'saved' | 'recalculated' }[];
   coverage: {
     total_days: number;
     total_rows: number;

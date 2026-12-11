@@ -23,7 +23,7 @@ import { useAuth } from '../context/AuthContext';
 import { addDays, parseDate } from '../services/dateUtils';
 import { isPadIndent } from '../services/indentPadParser';
 import {
-    getScorecard, fulfilmentPct, biasPct, yieldPct, toIsoDate,
+    getScorecard, fulfilmentPct, biasPct, toIsoDate,
     type Scorecard, type ScorecardDay,
 } from '../services/feedbackService';
 import { InfoTip, TipRow, TipRows } from './InfoTip';
@@ -329,9 +329,6 @@ const D_COLS: { head: string; info: string }[] = [
     { head: 'D4+', info: 'Cane that came three or more days after the delivery date.' },
 ];
 
-/** Most rows the lifecycle table shows; the newest are kept. */
-const LIFE_ROWS = 8;
-
 /** Days shown in the table. */
 const TABLE_DAYS = 7;
 /** Below this many complete days the Scorecard names no winner; said here too. */
@@ -524,20 +521,23 @@ export const DashboardSummary: React.FC<Props> = (props) => {
         const rows: LifeRow[] = [];
         // Open from two days before the last receipts: that indent's fourth
         // day is the first one not in the purchase file.
-        for (let d = addDaysIso(last, -2); files.lastIndent && d <= files.lastIndent; d = addDaysIso(d, 1)) {
+        const openDates = [...new Set([...files.indentByDay.keys(), ...files.arrivalsByIndent.keys()])]
+            .filter(d => d > addDaysIso(last, -3)).sort();
+        for (const d of openDates) {
             const indent = files.indentByDay.get(d) || 0;
             const seen = files.arrivalsByIndent.get(d) || [0, 0, 0, 0];
             const cells = [0, 1, 2, 3].map((l): LifeCell =>
                 addDaysIso(d, l) <= last
                     ? { qty: seen[l], kind: 'arrived' }
                     : indent > 0 && pattern
-                        ? { qty: indent * pattern[l], kind: 'expected' }
+                        ? { qty: Math.max(0, indent * pattern[l] - seen[l]), kind: 'expected' }
                         : { qty: null, kind: 'unknown' });
             const arrived = cells.filter(c => c.kind === 'arrived');
-            if (indent <= 0 && arrived.length === 0) continue;
+            const received = seen.reduce((sum, qty) => sum + qty, 0);
+            if (indent <= 0 && received === 0) continue;
             rows.push({
-                iso: d, issue: addDaysIso(d, -lag), status: arrived.length ? 'partly' : 'fully', indent,
-                received: arrived.reduce((s, c) => s + (c.qty ?? 0), 0), cells,
+                iso: d, issue: addDaysIso(d, -lag), status: arrived.length || received > 0 ? 'partly' : 'fully', indent,
+                received, cells,
             });
         }
 
@@ -556,7 +556,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
             });
             model = true;
         }
-        return { rows: rows.slice(-LIFE_ROWS), pattern, patternFrom, patternTo, last, lag, model };
+        return { rows, pattern, patternFrom, patternTo, last, lag, model };
     }, [files, latest, todayIso, props.deliveryLagDays]);
 
     // ── Scorecard: the same call and period as the Scorecard page opens with ──
@@ -578,6 +578,17 @@ export const DashboardSummary: React.FC<Props> = (props) => {
     const newestScored = score?.byDay?.[0]?.deliveryDate ? String(score.byDay[0].deliveryDate).slice(0, 10) : null;
     const oldestScored = score?.byDay?.length ? String(score.byDay[score.byDay.length - 1].deliveryDate).slice(0, 10) : null;
     const lastComplete = files.lastPurchase ? addDaysIso(files.lastPurchase, -3) : null;
+    const closedDate = lastComplete && lastComplete >= files.firstPurchase && (!season || lastComplete >= season.start)
+        ? lastComplete : null;
+    const closedForecasts = (score?.forecastByDay ?? []).filter(f => f.deliveryDate === closedDate);
+    const closedForecast = closedForecasts.find(f => f.source === 'saved') ?? closedForecasts[0];
+    const closedReceipts = closedDate ? files.arrivalsByIndent.get(closedDate) : undefined;
+    const closedValues = closedDate ? [
+        { label: closedForecast?.source === 'recalculated' ? 'Model arrival (recalculated)' : 'Model-predicted arrival',
+          value: closedForecast ? Number(closedForecast.expected) : null },
+        { label: 'Actual receipt', value: closedReceipts ? closedReceipts.reduce((sum, qty) => sum + qty, 0) : null },
+        { label: 'Plant team indent', value: files.indentByDay.get(closedDate) ?? null },
+    ] : [];
     const periodLine = o && scoredDays > 0 && oldestScored && newestScored
         ? `${scoredDays} complete day${scoredDays === 1 ? '' : 's'}, ${day(oldestScored)} – ${day(newestScored)}${scoredDays < MIN_DAYS ? ' (too few to judge yet)' : ''}`
         : undefined;
@@ -716,7 +727,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                         </> : <p>The indent the app works out each morning, for cane wanted three days later.</p>}
                     />
 
-                    <div className="mt-4 flex-1 flex flex-col">
+                    <div className="mt-4">
                         {!run ? (
                             <div className="space-y-3">
                                 <Muted>No calculation yet.</Muted>
@@ -768,7 +779,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                     info={<p>Indent for the purchase centres: {latest.centresIndented} centre{latest.centresIndented === 1 ? '' : 's'} get an indent.</p>}
                                 />
                             </div>
-                            <div className="mt-auto pt-4">
+                            <div className="pt-3">
                                 <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
                                     <span className="flex items-center gap-1.5 text-sm font-medium text-slate-600">
                                         Required for {day(latest.forIso)}
@@ -785,16 +796,46 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                             <p>Yard adjustment = standard stock − cane in the yard. Gate: {qtl(latest.stock.gateStd)} − {qtl(latest.stock.gateNow)}. Centres: {qtl(latest.stock.centreStd)} − {qtl(latest.stock.centreNow)}.</p>
                                         </InfoTip>
                                     </span>
-                                    <span className="text-lg font-bold text-slate-900">
+                                    <span className="text-lg font-bold tabular-nums whitespace-nowrap text-slate-900">
                                         {qtl(latest.required)}<span className="ml-1 text-xs font-medium text-slate-500">qtl</span>
                                     </span>
                                 </div>
+                                {files.indentByDay.has(latest.forIso) && (
+                                    <div className="mt-1.5 flex items-baseline justify-between gap-3 text-sm text-slate-600">
+                                        <span>Plant team indent</span>
+                                        <span className="whitespace-nowrap tabular-nums font-semibold text-slate-900">
+                                            {qtl(files.indentByDay.get(latest.forIso)!)}<span className="ml-1 text-xs font-medium text-slate-500">qtl</span>
+                                        </span>
+                                    </div>
+                                )}
                             </div>
                         </>}
                     </div>
+                    <div className="dashboard-inset dashboard-closed mt-4 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                            <h3 className="text-sm font-bold text-slate-900">
+                                <Tipped text="Last closed delivery" info={<>
+                                    <p>The latest delivery date with three full days of purchase coverage after it.</p>
+                                    <p>Model-predicted arrival is what the app expected from its own indent before seeing receipts. A recalculated value comes from a historical replay.</p>
+                                    <p>Plant team indent is the quantity the plant team ordered.</p>
+                                </>} />
+                            </h3>
+                            {closedDate && <span className="dashboard-closed-date">{day(closedDate)}</span>}
+                        </div>
+                        {closedDate ? (
+                            <dl className="dashboard-closed-values">
+                                {closedValues.map(({ label, value }) => (
+                                    <div key={label}>
+                                        <dt>{label}</dt>
+                                        <dd>{value === null ? 'Unavailable' : <>{qtl(value)} <span>qtl</span></>}</dd>
+                                    </div>
+                                ))}
+                            </dl>
+                        ) : <p className="mt-2 text-sm text-slate-600">No closed deliveries in the purchase file yet.</p>}
+                    </div>
                 </section>
 
-                <section className={`${PANEL} min-w-0 p-5 sm:p-6 flex flex-col`}>
+                <section className={`${PANEL} dashboard-accuracy min-w-0 p-5 sm:p-6 flex flex-col`}>
                     <PanelHead
                         icon={Target}
                         tone="slate"
@@ -815,7 +856,6 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                         ) : (() => {
                             const plantAcc = fulfilmentPct(o.plantAbsError, o.requirement);
                             const appAcc = fulfilmentPct(o.appAbsError, o.requirement);
-                            const rate = yieldPct(o.arrived, o.ordered);
                             const totals: { label: string; value: number; info: React.ReactNode }[] = [
                                 { label: 'Required', value: o.requirement, info: INFO.required },
                                 { label: 'Plant Indent', value: o.ordered, info: INFO.plantIndent },
@@ -824,7 +864,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                 { label: 'Model Arrival', value: o.appArrived, info: INFO.mlArrival },
                             ];
                             return <>
-                                <div className="dashboard-stats">
+                                <div className="dashboard-stats flex-1">
                                     {plantAcc !== null && (
                                         <Tile
                                             icon={Factory}
@@ -862,25 +902,8 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                             </>}
                                         />
                                     )}
-                                    {rate !== null && (
-                                        <Tile
-                                            icon={Truck}
-                                            tone="blue"
-                                            label="Delivery rate"
-                                            value={pct(rate)}
-                                            sub="of Plant Indent arrived"
-                                            info={<>
-                                                <p>Share of the Plant Indent that actually arrived, over the same {scoredDays} days.</p>
-                                                <TipRows>
-                                                    <TipRow label="Plant Indent" value={qtl(o.ordered)} />
-                                                    <TipRow label="Actual Receipt" value={qtl(o.arrived)} />
-                                                    <TipRow label="Delivery rate" value={pct(rate)} total />
-                                                </TipRows>
-                                            </>}
-                                        />
-                                    )}
                                 </div>
-                                <div className="mt-auto pt-5">
+                                <div className="mt-4">
                                     <div className="dashboard-inset px-4 py-3">
                                         <div className="text-xs font-semibold text-slate-600 mb-2.5">Totals for these {scoredDays} days · qtl</div>
                                         <div className="dashboard-totals">
@@ -986,7 +1009,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                                 {D_COLS.map((c, i) => <TipRow key={c.head} label={c.head} value={pct(lifecycle.pattern![i] * 100)} />)}
                                                 <TipRow label="All four days" value={pct(lifecycle.pattern.reduce((s, v) => s + v, 0) * 100)} total />
                                             </TipRows>
-                                            {!pad && <p>These shares are of the slips in the indent file, so they can differ from the delivery rate above, which is of the Plant Indent.</p>}
+                                            {!pad && <p>These shares are based on the slips in the indent file.</p>}
                                         </>}
                                         {lifecycle.model && latest?.expected != null && (
                                             <p>Model Predicted row: the arrival the model expects, {qtl(latest.expected)} qtl, spread over the four days the same way.</p>
@@ -996,7 +1019,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                             </div>
                         }
                     />
-                    <div className="dashboard-table-scroll mt-4" role="region" aria-label="Indent lifecycle table" tabIndex={0}>
+                    <div className="dashboard-table-scroll max-h-96 mt-4" role="region" aria-label="Indent lifecycle table" tabIndex={0}>
                         <table className="dashboard-table w-full text-sm">
                             <thead>
                                 <tr className="text-xs font-semibold text-slate-600">
@@ -1037,6 +1060,12 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                             <InfoTip title="Actual Receipt"><p>Cane that has arrived against the indent so far: its days that are in the purchase file, up to {day(lifecycle.last)}.</p></InfoTip>
                                         </span>
                                     </th>
+                                    <th className="px-3 py-2.5 text-right whitespace-nowrap bg-slate-50">
+                                        <span className="inline-flex items-center gap-1 justify-end">
+                                            Projected Receipt
+                                            <InfoTip title="Projected Receipt"><p>Cane received so far plus the remaining expected arrivals. The projection uses the recent delivery pattern.</p></InfoTip>
+                                        </span>
+                                    </th>
                                     {D_COLS.map((c, i) => (
                                         <th key={c.head} className={`px-3 py-2.5 text-center whitespace-nowrap bg-slate-50 ${i === D_COLS.length - 1 ? 'rounded-r-lg' : ''}`}>
                                             <span className="inline-flex items-center gap-1 justify-center">
@@ -1063,9 +1092,14 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                         <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
                                             {r.received === null
                                                 ? <span className="italic text-slate-400">Pending</span>
-                                                : r.status === 'fully'
+                                                : r.status === 'fully' && r.received === 0
                                                     ? <span className="text-slate-400">Not yet</span>
                                                     : <span className="font-bold text-blue-700">{qtl(r.received)}</span>}
+                                        </td>
+                                        <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap text-amber-800 font-semibold">
+                                            {r.cells.every(c => c.qty !== null)
+                                                ? qtl((r.received ?? 0) + r.cells.reduce((sum, c) => sum + (c.kind === 'expected' ? c.qty ?? 0 : 0), 0))
+                                                : '—'}
                                         </td>
                                         {r.cells.map((c, i) => (
                                             <td key={i} className={`px-3 py-2.5 text-center tabular-nums whitespace-nowrap ${LIFE_CELL[c.kind]}`}>

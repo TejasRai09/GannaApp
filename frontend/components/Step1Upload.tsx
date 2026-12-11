@@ -60,6 +60,7 @@ export const Step1Upload: React.FC<Step1UploadProps> = (props) => {
                 />
                 <FileUpload 
                     label="Historical Indent File" 
+                    accept=".xlsx,.csv"
                     onFileSelect={(file) => onFileReplace('indent', setIndentData, file)} 
                     onManualAppend={() => onManualAppend('indent')}
                     storedData={indentData}

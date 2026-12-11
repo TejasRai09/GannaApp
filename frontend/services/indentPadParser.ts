@@ -1,5 +1,5 @@
 /**
- * Reads the plant team's Daily Indent Pad, saved from Excel as CSV, into the
+ * Reads the plant team's Daily Indent Pad (Excel or CSV) into the
  * same rows the indent export produces: one row per centre and date.
  *
  * The pad is laid out for people, not machines: a title, a header row of dates
@@ -42,31 +42,40 @@ const splitCsvLine = (line: string): string[] => {
     return out.map(c => c.trim());
 };
 
-/** "30.10.26", "30-10-2026", "30/10/2026", "12.04.024" -> "2026-10-30"; anything else -> null. */
-const headerDate = (cell: string): string | null => {
-    const m = /^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/.exec(cell.trim());
+type PadCell = string | number | boolean | Date | null | undefined;
+const cellText = (cell: PadCell): string => typeof cell === 'string' || typeof cell === 'number' ? String(cell).trim() : '';
+
+const headerDate = (cell: PadCell): string | null => {
+    if (cell instanceof Date) return Number.isFinite(cell.getTime()) ? cell.toISOString().slice(0, 10) : null;
+    const m = /^(\d{1,2})[./-](\d{1,2})[./-](\d{2}|\d{4})$/.exec(cellText(cell));
     if (!m) return null;
-    const d = Number(m[1]), mo = Number(m[2]);
-    const y = 2000 + Number(m[3].slice(-2));
-    if (d < 1 || d > 31 || mo < 1 || mo > 12) return null;
-    return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const [, day, month, year] = m;
+    const iso = `${year.length === 2 ? '20' + year : year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+    const d = new Date(`${iso}T00:00:00Z`);
+    return Number.isFinite(d.getTime()) && d.toISOString().startsWith(iso) ? iso : null;
 };
 
-const isDateRow = (cells: string[]): boolean => cells.filter(c => headerDate(c) !== null).length >= 5;
+const isDateRow = (cells: readonly PadCell[]): boolean => cells.filter(c => headerDate(c) !== null).length >= 5;
 const isCode = (cell: string): boolean => /^\d{1,4}$/.test(cell.trim()) && Number(cell) > 0;
-const qty = (cell: string): number => {
-    const v = parseFloat(cell.replace(/,/g, ''));
-    return Number.isFinite(v) ? v : 0;
-};
 
 /** Returns null when the text is not a recognisable indent pad. */
-export const parseIndentPad = (text: string): PadParseResult | null => {
-    const lines = text.replace(/^﻿/, '').split(/\r\n|\n|\r/).map(splitCsvLine);
+export const parseIndentPad = (text: string): PadParseResult | null =>
+    parseIndentPadGrid(text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/).map(splitCsvLine));
+
+/** Import only the coded centre rows, excluding both subtotal tables and future blank days. */
+export const parseIndentPadGrid = (lines: readonly (readonly PadCell[])[]): PadParseResult | null => {
     const h = lines.findIndex(isDateRow);
     if (h < 0) return null;
     const header = lines[h];
     const dateCols: { col: number; iso: string }[] = [];
-    header.forEach((c, i) => { const iso = headerDate(c); if (iso) dateCols.push({ col: i, iso }); });
+    const dateKeys = new Set<string>();
+    header.forEach((c, i) => {
+        const iso = headerDate(c);
+        if (!iso) return;
+        if (dateKeys.has(iso)) throw new Error(`The Daily Indent Pad has two columns for ${iso}.`);
+        dateKeys.add(iso);
+        dateCols.push({ col: i, iso });
+    });
     const firstDateCol = dateCols[0].col;
 
     // The block of centre rows ends where the next table's date row starts.
@@ -77,28 +86,37 @@ export const parseIndentPad = (text: string): PadParseResult | null => {
     // The code column: left of the dates, whole numbers with a name beside them.
     // Counting whole numbers alone picks the Standard column, which has more of
     // them (its zone subtotals too) but has the first date column beside it.
-    const isName = (cell: string | undefined) => !!cell && !/^[\d.,\s-]+$/.test(cell);
+    const isName = (cell: PadCell) => /[^\d.,\s-]/.test(cellText(cell));
     let codeCol = -1, best = 0;
     for (let c = 0; c < firstDateCol - 1; c++) {
-        const n = body.filter(r => r[c] !== undefined && isCode(r[c]) && isName(r[c + 1])).length;
+        const n = body.filter(r => isCode(cellText(r[c])) && isName(r[c + 1])).length;
         if (n > best) { best = n; codeCol = c; }
     }
     if (codeCol < 0 || best < 10) return null;
-    const nameCol = codeCol + 1 < firstDateCol ? codeCol + 1 : -1;
+    const englishNameCol = header.findIndex(c => /^(?:centre|center) name$/i.test(cellText(c)));
+    const nameCol = englishNameCol >= 0 && englishNameCol < firstDateCol ? englishNameCol : codeCol + 1;
 
     const rows: PadRow[] = [];
     const centres = new Set<string>();
     let firstDate: string | null = null, lastDate: string | null = null;
-    for (const r of body) {
-        const code = r[codeCol];
-        if (!code || !isCode(code)) continue;          // zone subtotals and grand totals carry no code
+    const seenCodes = new Set<string>();
+    for (const [index, r] of body.entries()) {
+        const code = cellText(r[codeCol]);
+        if (!isCode(code)) continue;
         const c = String(Number(code));
+        if (seenCodes.has(c)) throw new Error(`Centre ${c} appears twice in the Daily Indent Pad.`);
+        seenCodes.add(c);
         for (const { col, iso } of dateCols) {
-            const q = qty(r[col] ?? '');
+            const value = cellText(r[col]);
+            if (!value || value === '-' || value === '–') continue;
+            const q = Number(value.replace(/,/g, ''));
+            if (!/^(?:\d+|\d{1,3}(?:,\d{2,3})+)(?:\.\d+)?$/.test(value) || !Number.isFinite(q)) {
+                throw new Error(`Invalid indent quantity for centre ${c} on ${iso} (row ${h + index + 2}).`);
+            }
             if (q <= 0) continue;
             rows.push({
                 Code: c,
-                'Center Name': (nameCol >= 0 && r[nameCol]) ? r[nameCol] : c,
+                'Center Name': cellText(r[nameCol]) || cellText(r[codeCol + 1]) || c,
                 'Indent Date': `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`,
                 'Qty in Qtls': String(q),
                 Source: 'pad',

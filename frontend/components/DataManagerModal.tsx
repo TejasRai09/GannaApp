@@ -179,7 +179,7 @@ export const DataManagerModal: React.FC<DataManagerModalProps> = ({
                         label="Indent File" 
                         icon={<FileText size={20} />} 
                         isLoaded={!!indentData}
-                        details={indentData ? `${indentData.data.length} records • ${indentData.fileName}${isPadIndent(indentData.data) ? ' • Daily Indent Pad' : ''}` : 'Indent export, or the Daily Indent Pad saved as CSV'}
+                        details={indentData ? `${indentData.data.length} records • ${indentData.fileName}${isPadIndent(indentData.data) ? ' • Daily Indent Pad' : ''}` : 'Daily Indent Pad (.xlsx or .csv), or an indent export (.csv)'}
                         onReplace={() => indentInputRef.current?.click()}
                         onDelete={() => onDeleteData('indent')}
                         onEdit={() => onEdit('indent')}
@@ -221,7 +221,7 @@ export const DataManagerModal: React.FC<DataManagerModalProps> = ({
 
                     {/* Hidden Inputs */}
                     <input type="file" ref={bondingInputRef} className="hidden" accept=".csv" onChange={(e) => handleFileChange(e, 'bonding')} />
-                    <input type="file" ref={indentInputRef} className="hidden" accept=".csv" onChange={(e) => handleFileChange(e, 'indent')} />
+                    <input type="file" ref={indentInputRef} className="hidden" accept=".xlsx,.csv" onChange={(e) => handleFileChange(e, 'indent')} />
                     <input type="file" ref={purchaseInputRef} className="hidden" accept=".csv" onChange={(e) => handleFileChange(e, 'purchase')} />
                     <input type="file" ref={mappingInputRef} className="hidden" accept=".csv" onChange={(e) => handleFileChange(e, 'mapping')} />
                     <input type="file" ref={yardBalanceInputRef} className="hidden" accept=".csv" onChange={(e) => handleFileChange(e, 'yard_balance')} />

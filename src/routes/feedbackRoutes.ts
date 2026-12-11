@@ -566,7 +566,27 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
       [cutoffDate, ...source.params, user.orgId, from, to]
     );
 
-    res.json({ ok: true, view, overall: totals, byDay, byCentre, coverage: coverage[0] });
+    // The dashboard compares the forecast made before arrivals with the full
+    // mill totals. This sum includes every forecast centre, even when it had
+    // no plant order and was excluded from the accuracy calculation above.
+    const [forecastByDay] = await pool.query(
+      `SELECT DATE_FORMAT(delivery_date, '%Y-%m-%d') AS deliveryDate,
+              SUM(app_expected_arrival) AS expected, 'saved' AS source
+         FROM indent_ledger
+        WHERE org_id = ? AND delivery_date BETWEEN ? AND ? AND app_indent IS NOT NULL
+        GROUP BY delivery_date
+       HAVING COUNT(app_expected_arrival) > 0
+          AND SUM(CASE WHEN app_indent > 0 AND app_expected_arrival IS NULL THEN 1 ELSE 0 END) = 0
+        UNION ALL
+       SELECT DATE_FORMAT(delivery_date, '%Y-%m-%d'), SUM(requirement), 'recalculated'
+         FROM rerun_ledger
+        WHERE org_id = ? AND delivery_date BETWEEN ? AND ? AND method = 'nowcast' AND app_indent > 0
+        GROUP BY delivery_date
+       HAVING COUNT(requirement) = COUNT(*)`,
+      [user.orgId, from, to, user.orgId, from, to],
+    );
+
+    res.json({ ok: true, view, overall: totals, byDay, byCentre, forecastByDay, coverage: coverage[0] });
   } catch (err) {
     console.error('GET /api/feedback/scorecard:', err);
     res.status(500).json({ ok: false, error: 'Failed to build scorecard' });
