@@ -15,6 +15,8 @@ interface InfoTipProps {
     title: string;
     children: React.ReactNode;
     className?: string;
+    /** The icon sits on a dark background, such as the navy season band. */
+    onDark?: boolean;
 }
 
 /** True when focus came from the keyboard. Browsers too old to know :focus-visible say no. */
@@ -22,7 +24,7 @@ const keyboardFocus = (el: Element) => {
     try { return el.matches(':focus-visible'); } catch { return false; }
 };
 
-export const InfoTip: React.FC<InfoTipProps> = ({ title, children, className = '' }) => {
+export const InfoTip: React.FC<InfoTipProps> = ({ title, children, className = '', onDark = false }) => {
     const id = useId();
     const anchor = useRef<HTMLButtonElement>(null);
     const panel = useRef<HTMLDivElement>(null);
@@ -87,7 +89,9 @@ export const InfoTip: React.FC<InfoTipProps> = ({ title, children, className = '
                 onFocus={(e) => setFocused(keyboardFocus(e.currentTarget))}
                 onBlur={() => setFocused(false)}
                 onClick={(e) => { e.stopPropagation(); setPinned(p => !p); }}
-                className={`inline-flex items-center justify-center w-5 h-5 -m-0.5 rounded-full text-slate-400 hover:text-[#003580] hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#003580] align-middle flex-shrink-0 ${className}`}
+                className={`inline-flex items-center justify-center w-5 h-5 -m-0.5 rounded-full focus-visible:outline focus-visible:outline-2 align-middle flex-shrink-0 ${onDark
+                    ? 'text-blue-200 hover:text-white hover:bg-white/15 focus-visible:outline-white'
+                    : 'text-slate-400 hover:text-[#003580] hover:bg-slate-100 focus-visible:outline-[#003580]'} ${className}`}
             >
                 <Info size={14} aria-hidden="true" />
             </button>
