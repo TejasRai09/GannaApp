@@ -5,6 +5,7 @@ import { isPadIndent } from '../services/indentPadParser';
 import type { DataType } from '../App';
 
 interface DataManagerModalProps {
+    error?: string | null;
     isOpen: boolean;
     onClose: () => void;
     bondingData: StoredData<any> | null;
@@ -91,7 +92,7 @@ const DataRow: React.FC<DataRowProps> = ({ label, icon, isLoaded, details, onRep
 );
 
 export const DataManagerModal: React.FC<DataManagerModalProps> = ({
-    isOpen, onClose,
+    isOpen, onClose, error,
     bondingData, indentData, purchaseData, yardBalanceData, centerMapping,
     onFileReplace, onMappingReplace, onDeleteData,
     onEdit, onAppend, onYardBalanceReplace, onDeleteYardBalance
@@ -161,6 +162,7 @@ export const DataManagerModal: React.FC<DataManagerModalProps> = ({
                 </header>
 
                 <div className="p-6 flex-grow overflow-y-auto space-y-4">
+                    {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">{error}</p>}
                     <p className="text-sm text-slate-600 mb-4">
                         Manage your organization datasets here. Data is saved to the backend and persists until you replace or delete it.
                     </p>

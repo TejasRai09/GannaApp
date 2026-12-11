@@ -23,7 +23,7 @@ fi
 
 echo "==> Pulling latest code"
 git fetch origin
-git reset --hard origin/main
+git merge --ff-only origin/main
 
 # The pull above can rewrite THIS script. Bash has already read the old copy
 # from disk, so any step added by the pull would be silently skipped — which is
@@ -34,6 +34,30 @@ if [ "${DEPLOY_REEXEC:-}" != "1" ]; then
   echo "==> Re-running with the freshly pulled script"
   DEPLOY_REEXEC=1 exec bash "${ROOT}/deploy/deploy.sh" "$@"
 fi
+
+# Build and test in an isolated directory while the current release is served.
+RELEASES="${GANNA_RELEASES_DIR:-$HOME/ganna-releases}"
+mkdir -p "$RELEASES"
+STAGE=$(mktemp -d "$RELEASES/$(git rev-parse --short HEAD).XXXXXX")
+git archive HEAD src frontend package.json package-lock.json tsconfig.json _replay/decision_safeguards.test.cjs | tar -x -C "$STAGE"
+for env_file in frontend/.env frontend/.env.local frontend/.env.production frontend/.env.production.local; do
+  if [ -f "$env_file" ]; then
+    install -m 600 "$env_file" "$STAGE/$env_file"
+  fi
+done
+echo "==> Building and testing $STAGE"
+(
+  cd "$STAGE"
+  npm ci --include=dev
+  npm run build
+  cd frontend
+  npm ci --include=dev
+  npm run build
+  cd ..
+  node --test _replay/decision_safeguards.test.cjs
+)
+test -s "$STAGE/dist/server.js"
+test -s "$STAGE/frontend/dist/index.html"
 
 # Schema migrations. Every file in deploy/migrations must be safe to re-run
 # (CREATE TABLE IF NOT EXISTS, column-exists guards, UPDATE ... WHERE col IS
@@ -59,41 +83,38 @@ if compgen -G "deploy/migrations/*.sql" > /dev/null; then
   )
 fi
 
-# devDependencies are needed on the server: TypeScript builds the backend,
-# Vite + Tailwind build the frontend. This app is small, so that is fine.
-echo "==> Installing backend dependencies"
-npm ci --include=dev
-
-echo "==> Building backend (src -> dist)"
-npx tsc -p tsconfig.json
-
-echo "==> Installing + building frontend (frontend -> frontend/dist)"
-cd frontend
-npm ci --include=dev
-npm run build
-cd "${ROOT}"
-
-# Fail before restarting rather than swapping in a broken build
-if [ ! -f dist/server.js ]; then
-  echo "!! backend build produced no dist/server.js — aborting"
-  exit 1
+# Preserve the old bundle and frontend as a rollback target on first use.
+if [ ! -L "$ROOT/dist" ] && [ -d "$ROOT/dist" ]; then
+  LEGACY=$(mktemp -d "$RELEASES/legacy.XXXXXX")
+  ln -s "$ROOT/node_modules" "$LEGACY/node_modules"
+  ln -s "$ROOT/frontend" "$LEGACY/frontend"
+  mv "$ROOT/dist" "$LEGACY/dist"
+  ln -s "$LEGACY/dist" "$ROOT/dist"
 fi
-if [ ! -f frontend/dist/index.html ]; then
-  echo "!! frontend build produced no index.html — aborting"
-  exit 1
-fi
+PREVIOUS=$(readlink -f "$ROOT/dist" || true)
 
-echo "==> Restarting service"
-sudo systemctl restart gannaapp
-sleep 3
-sudo systemctl --no-pager --lines=0 status gannaapp || true
+activate() {
+  local link="$ROOT/.ganna-dist-$$"
+  ln -s "$1" "$link"
+  mv -Tf "$link" "$ROOT/dist"
+}
 
-echo "==> Health check"
-if curl -fsS http://127.0.0.1:4000/api/health; then
-  echo ""
-  echo "Deploy OK."
+check_release() {
+  curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:4000/api/health &&
+    curl -fsS http://127.0.0.1:4000/api/db-test &&
+    (curl -fsS http://127.0.0.1:4000/ | cmp -s - "$STAGE/frontend/dist/index.html")
+}
+
+echo "==> Activating release"
+activate "$STAGE/dist"
+if sudo systemctl restart gannaapp && check_release; then
+  echo "Deploy OK. Active release $STAGE"
 else
-  echo ""
-  echo "!! Health check failed. Logs:  sudo journalctl -u gannaapp -n 50 --no-pager"
+  echo "Release check failed. Restoring previous build." >&2
+  if [ -n "$PREVIOUS" ] && [ -s "$PREVIOUS/server.js" ]; then
+    activate "$PREVIOUS"
+    sudo systemctl restart gannaapp
+    curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:4000/api/health
+  fi
   exit 1
 fi

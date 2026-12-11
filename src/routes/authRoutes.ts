@@ -22,11 +22,14 @@ const jwtSecret = (): Secret | null => {
   return s || 'default-secret';
 };
 
-const issueSession = (user: { id: number; org_id: number; role: string; email: string }) => {
+const issueSession = async (user: { id: number; org_id: number; role: string; email: string; session_version: number }, impersonator?: { id: number; sessionVersion: number }) => {
   const secret = jwtSecret();
   if (!secret) throw new Error('JWT_SECRET is not set');
-  const payload = { id: user.id, orgId: user.org_id, role: user.role, email: user.email };
-  const opts: SignOptions = { expiresIn: SESSION_SECONDS };
+  const [[org]]: any = await pool.query('SELECT is_active, session_version FROM organizations WHERE id=?', [user.org_id]);
+  if (user.role !== 'superadmin' && !org?.is_active) return null;
+  const payload = { id: user.id, orgId: user.org_id, role: user.role, email: user.email,
+    sessionVersion: Number(user.session_version), orgVersion: Number(org?.session_version ?? 0), impersonator };
+  const opts: SignOptions = { expiresIn: impersonator ? 30 * 60 : SESSION_SECONDS };
   return jwt.sign(payload, secret, opts);
 };
 
@@ -136,7 +139,8 @@ router.post('/microsoft', async (req, res) => {
       });
     }
 
-    const token = issueSession(user);
+    const token = await issueSession(user);
+    if (!token) return res.status(403).json({ ok: false, error: 'The organization is inactive.' });
     await touchLogin(user.id);
     await audit({
       action: 'login',
@@ -199,7 +203,8 @@ router.post('/login', async (req, res) => {
       return res.status(500).json({ error: 'Server misconfigured' });
     }
 
-    const token = issueSession(user);
+    const token = await issueSession(user);
+    if (!token) return res.status(403).json({ ok: false, error: 'The organization is inactive.' });
     await touchLogin(user.id);
     await audit({
       action: 'login',
@@ -231,7 +236,7 @@ router.post('/impersonate', requireAuth, requireSuperadmin, async (req: AuthRequ
     // This selected a column named organization_id, which does not exist on
     // this table — the route threw on every call.
     const [rows]: any = await pool.query(
-      'SELECT id, name, email, role, org_id FROM users WHERE id = ?',
+      'SELECT id, name, email, role, org_id, session_version FROM users WHERE id = ? AND is_active=1',
       [userId]
     );
 
@@ -244,7 +249,8 @@ router.post('/impersonate', requireAuth, requireSuperadmin, async (req: AuthRequ
       return res.status(403).json({ ok: false, error: 'Cannot impersonate another superadmin' });
     }
 
-    const token = issueSession(target);
+    const token = await issueSession(target, { id: req.user!.id, sessionVersion: req.user!.sessionVersion ?? 0 });
+    if (!token) return res.status(403).json({ ok: false, error: 'The organization is inactive.' });
     await audit({
       action: 'login',
       orgId: target.org_id,
@@ -307,7 +313,7 @@ router.post('/change-password', requireAuth, async (req: AuthRequest, res) => {
     const ok = await bcrypt.compare(String(currentPassword ?? ''), user.password_hash);
     if (!ok) return res.status(400).json({ ok: false, error: 'Current password is incorrect' });
 
-    await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [
+    await pool.query('UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?', [
       await bcrypt.hash(String(newPassword), 12),
       user.id,
     ]);

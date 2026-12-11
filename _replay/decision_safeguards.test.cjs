@@ -134,3 +134,45 @@ test('neither model can see new orders or receipts at or after its decision cuto
         assert.deepEqual(later.results, before.results);
     }
 });
+
+test('comma-grouped quantities and repeated receipts produce the same recommendation', () => {
+    const inputs = fixture();
+    const expected = total(calculateRecommendedIndents(inputs));
+    inputs.indentData = inputs.indentData.map(row => ({ ...row, 'Qty in Qtls': '1,00,000' }));
+    inputs.purchaseData = inputs.purchaseData.flatMap(row => {
+        const formatted = { ...row, 'Qty in Qtls': '80,000' };
+        return [formatted, { ...formatted }];
+    });
+    assert.equal(total(calculateRecommendedIndents(inputs)), expected);
+});
+
+test('a token receipt on yesterday’s file requires review', () => {
+    const inputs = fixture();
+    inputs.purchaseData.at(-1)['Qty in Qtls'] = '1';
+    assert.throws(() => calculateRecommendedIndents(inputs), /receipts for the mill gate are unusually low/);
+});
+
+test('exceptionally low fulfilment cannot create an order above twice the requirement', () => {
+    const inputs = fixture();
+    inputs.purchaseData = inputs.purchaseData.map(row => ({ ...row, 'Qty in Qtls': '31000' }));
+    assert.throws(() => calculateRecommendedIndents(inputs), /exceeds twice the stock-adjusted requirement/);
+});
+
+test('an approved mill-wide limit is enforced', () => {
+    const inputs = fixture();
+    inputs.operatingLimits = { maxDailyIndent: 120000 };
+    assert.throws(() => calculateRecommendedIndents(inputs), /above the approved 1,20,000 qtl limit/);
+});
+
+test('orders stop for review when committed receipts already cover future demand', () => {
+    const inputs = fixture();
+    inputs.indentData = inputs.indentData.map(row => row['Indent Date'] >= '2026-12-11'
+        ? { ...row, 'Qty in Qtls': '1000000' } : row);
+    // Spread settled receipts through the fourth day to create a real carryover.
+    inputs.purchaseData = inputs.purchaseData.flatMap(row => {
+        const day = row['Indent Date'];
+        const late = dateAt(day, 3);
+        return [receipt(day, day, '1', 60000), receipt(late, day, '1', 20000)];
+    });
+    assert.throws(() => calculateRecommendedIndents(inputs), /committed deliveries already meet/i);
+});

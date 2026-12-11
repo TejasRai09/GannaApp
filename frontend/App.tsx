@@ -1,3 +1,4 @@
+import { parseBusinessDay, parseQuintals, receiptIdentity, recordField } from '../src/domain/operatingData';
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { HomePage } from './pages/HomePage';
@@ -86,6 +87,8 @@ const AppContent: React.FC = () => {
     const [isLogicModalOpen, setIsLogicModalOpen] = useState(false);
     const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
     
+    const dataRevisions = useRef<Record<string, string>>({});
+    const gridRevision = useRef<string | null>(null);
     const [centerMapping, setCenterMapping] = useState<{ [key: string]: string }>(DEFAULT_CENTER_MAPPING);
 
     const handleSetTheme = useCallback((theme: HomePageTheme) => {
@@ -184,6 +187,7 @@ const AppContent: React.FC = () => {
             ]);
 
             const files = dataResp.files || [];
+            dataRevisions.current = {};
             // Same shape trap as safeParse: check the already-parsed cases
             // before any toString fallback, because every object has toString
             // and "[object Object]" is not valid JSON.
@@ -200,6 +204,8 @@ const AppContent: React.FC = () => {
                 const f = files.find((x: any) => x.data_type === kind.toUpperCase());
                 if (!f) return null;
                 const parsed = parseJson(f.data ?? f.data_json);
+                if (f.revision) dataRevisions.current[kind] = f.revision;
+                if (!parsed.length) return null;
                 return { fileName: f.file_name || kind, lastUpdated: f.last_updated || new Date().toISOString(), data: parsed } as StoredData<any>;
             };
             setBondingData(parseFile('bonding'));
@@ -258,6 +264,7 @@ const AppContent: React.FC = () => {
     useEffect(() => {
         if (!token || !currentUser || currentUser.role === 'superadmin') return;
         let cancelled = false;
+        setSettingsLoaded(false);
         (async () => {
             try {
                 const { settings } = await getOrgSettings(token);
@@ -271,47 +278,26 @@ const AppContent: React.FC = () => {
                     setSeasonalCrushingCapacity(settings.seasonalCrushingCapacity);
                 }
                 // Daily defaults, pre-filled rather than hardcoded in this file.
-                if (settings.defaultDailyRequirement) setTotalDailyRequirement(settings.defaultDailyRequirement);
-                if (settings.standardStockCentre) setStandardStockCentre(settings.standardStockCentre);
-                if (settings.standardStockGate) setStandardStockGate(settings.standardStockGate);
-                if (settings.plantCapacity) setPlantCapacity(settings.plantCapacity);
+                if (settings.defaultDailyRequirement != null) setTotalDailyRequirement(settings.defaultDailyRequirement);
+                if (settings.standardStockCentre != null) setStandardStockCentre(settings.standardStockCentre);
+                if (settings.standardStockGate != null) setStandardStockGate(settings.standardStockGate);
+                if (settings.plantCapacity != null) setPlantCapacity(settings.plantCapacity);
+                setSettingsLoaded(true);
             } catch {
                 // A settings failure must not block the rest of the app; the
                 // calculate guard below still prevents a bad run.
-            } finally {
-                if (!cancelled) setSettingsLoaded(true);
             }
         })();
         return () => { cancelled = true; };
     }, [token, currentUser]);
 
-    // Auto-populate available stock from the yard balance for the run date itself, when the file has one
+    // Use stock dated for the decision morning. A missing file still allows
+    // the auditor to enter both balances for that day, including real zeroes.
     useEffect(() => {
-        if (!yardBalanceData?.data?.length || !currentDate) return;
-        const target = new Date(currentDate + 'T00:00:00.000Z');
-        const entries = yardBalanceData.data
-            .map(r => {
-                const rawDate = (r as any).Date || (r as any).date || '';
-                const rawGate = (r as any).Gate ?? (r as any).gate ?? 0;
-                const rawCentre = (r as any).Centre ?? (r as any).centre ?? 0;
-                return {
-                    date: parseDate(String(rawDate)),
-                    gate: parseFloat(String(rawGate)) || 0,
-                    centre: parseFloat(String(rawCentre)) || 0,
-                };
-            })
-            .filter(e => e.date !== null)
-            .sort((a, b) => a.date!.getTime() - b.date!.getTime());
-        // Only that morning's balance. Taking the latest one on or before the
-        // run date filled a 7 December run with the 25 November yard, without a
-        // word, because no newer balance had been uploaded. With no balance
-        // for the day, the fields keep what the auditor types.
-        const match = entries.find(e => e.date!.toISOString().slice(0, 10) === target.toISOString().slice(0, 10));
-        if (match) {
-            setAvailableStockGate(match.gate);
-            setAvailableStockCentre(match.centre);
-        }
-    }, [yardBalanceData, currentDate]);
+        const match = yardBalanceData?.data.find(row => parseBusinessDay(recordField(row, 'Date')) === currentDate);
+        setAvailableStockGate(match ? parseQuintals(recordField(match, 'Gate')) ?? NaN : NaN);
+        setAvailableStockCentre(match ? parseQuintals(recordField(match, 'Centre', 'Center')) ?? NaN : NaN);
+    }, [yardBalanceData, currentDate, currentUser?.organizationId]);
 
     // Refresh history when navigating to the history page (in case another session added/deleted runs)
     // Merges DB runs with in-memory results so the active calculation doesn't lose its data.
@@ -394,6 +380,7 @@ const AppContent: React.FC = () => {
         };
         const selected = dataMap[dataType];
         if (selected.data) {
+            gridRevision.current = dataRevisions.current[dataType] ?? null;
             setDataGridModal({ isOpen: true, data: selected.data.data, title: selected.title, dataType });
         }
     };
@@ -472,17 +459,29 @@ const AppContent: React.FC = () => {
             setError("Your role can view the numbers but not run a calculation.");
             return;
         }
+        if (!settingsLoaded) {
+            setError('Could not confirm mill settings. Reload the app before calculating.');
+            return;
+        }
+        const runDay = new Date(currentDate + 'T00:00:00Z');
+        const deliverOn = addDays(runDay, orgSettings?.deliveryLagDays ?? 3).toISOString().slice(0, 10);
+        const noCrushing = plantCapacity === 0 || totalDailyRequirement === 0
+            || constraints.some(c => c.type === 'mill' && c.impactFactor >= 1 && parseBusinessDay(c.date) === deliverOn);
+        if (!noCrushing && ![availableStockGate, availableStockCentre].every(value => Number.isFinite(value) && value >= 0)) {
+            setError('Enter the actual gate and centre yard stock for the selected decision date.');
+            return;
+        }
         // Refuse to run on files that stop short of yesterday. On old arrivals
         // the app reads too little cane turning up and over-orders: the run for
         // 26 November 2026 was made on files four days old and recommended
         // 1,80,908 qtl for a requirement of 86,665.
-        {
-            const runDay = new Date(currentDate + 'T00:00:00.000Z');
+        if (!noCrushing) {
             const needUpTo = addDays(runDay, -1);
             const latest = (rows: any[], key: string, before?: Date): Date | null => {
                 let m: Date | null = null;
                 for (const r of rows) {
-                    const d = parseDate(r?.[key]);
+                    const day = parseBusinessDay(recordField(r, key));
+                    const d = day ? new Date(day + 'T00:00:00Z') : null;
                     if (d && (!before || d < before) && (!m || d > m)) m = d;
                 }
                 return m;
@@ -515,8 +514,8 @@ const AppContent: React.FC = () => {
                 centerMapping,
                 standardStockCentre,
                 standardStockGate,
-                availableStockCentre,
-                availableStockGate,
+                availableStockCentre: noCrushing && !Number.isFinite(availableStockCentre) ? 0 : availableStockCentre,
+                availableStockGate: noCrushing && !Number.isFinite(availableStockGate) ? 0 : availableStockGate,
                 plantStartDate,
                 seasonTotalDays,
                 seasonalCrushingCapacity,
@@ -526,6 +525,12 @@ const AppContent: React.FC = () => {
                 deliveryLagDays: orgSettings?.deliveryLagDays,
                 throughputWindowDays: orgSettings?.throughputWindowDays,
                 dweightFallbackThreshold: orgSettings?.dweightFallbackThreshold,
+                operatingLimits: orgSettings ? {
+                    maxDailyIndent: orgSettings.maxDailyIndent,
+                    maxGateIndent: orgSettings.maxGateIndent,
+                    maxCentreIndent: orgSettings.maxCentreIndent,
+                    maxYardStock: orgSettings.maxYardStock,
+                } : undefined,
                 gateMatchPattern: orgSettings?.gateMatchPattern,
                 // The arrival-rate nowcast was tested on the decided indent; on the
                 // slip export the earlier method stays.
@@ -597,13 +602,14 @@ const AppContent: React.FC = () => {
                     for (let back = 1; back <= 21; back++) {
                         sweep.push(addDays(decisionInputs.currentDate, (decisionInputs.deliveryLagDays ?? 3) - back));
                     }
-                    await syncOutcomes(
+                    const sync = await syncOutcomes(
                         token,
                         indentData.data,
                         purchaseData.data,
                         sweep,
                         inputs.centerMapping,
                     );
+                    if (sync.failed.length) setInfo(`Could not sync results for ${sync.failed.join(', ')}. Check the uploaded files and retry.`);
                 } catch (e) {
                     // Never let outcome backfill break the calculation itself.
                     console.warn('Outcome sync skipped', e);
@@ -618,7 +624,7 @@ const AppContent: React.FC = () => {
     }, [
         bondingData, indentData, purchaseData, plantCapacity, totalDailyRequirement, plannedDailyIndent,
         currentDate, centerMapping, standardStockCentre, standardStockGate,
-        availableStockCentre, availableStockGate, plantStartDate, seasonTotalDays, seasonalCrushingCapacity, constraints, currentUser, token, orgSettings
+        availableStockCentre, availableStockGate, plantStartDate, seasonTotalDays, seasonalCrushingCapacity, constraints, currentUser, token, orgSettings, settingsLoaded
     ]);
     
     const parseFileContent = (text: string): any[] => {
@@ -634,8 +640,18 @@ const AppContent: React.FC = () => {
         });
     };
 
+    const persistOrgFile = async <T,>(
+        kind: DataType | 'yard_balance', fileName: string, data: T[], revision = dataRevisions.current[kind] ?? null,
+    ): Promise<StoredData<T>> => {
+        if (!token) throw new Error('Sign in before saving files.');
+        const saved = await saveOrgData(token, kind, fileName, data, revision);
+        dataRevisions.current[kind] = saved.revision;
+        return { fileName, lastUpdated: saved.last_updated, data };
+    };
+
     const handleFileUpdate = async (kind: DataType, setter: (data: StoredData<any> | null) => void, file: File) => {
         if (!token) return;
+        const revision = dataRevisions.current[kind] ?? null;
         try {
             let pad: ReturnType<typeof parseIndentPad> = null;
             let parsedData: any[];
@@ -655,8 +671,7 @@ const AppContent: React.FC = () => {
                     parsedData = parseFileContent(content);
                 }
             }
-            await saveOrgData(token, kind, file.name, parsedData);
-            setter({ fileName: file.name, lastUpdated: new Date().toISOString(), data: parsedData });
+            setter(await persistOrgFile(kind, file.name, parsedData, revision));
             setActiveCalculationId(null);
             setError(null);
             if (pad) setInfo(`Daily Indent Pad loaded for ${pad.centres} centres (${pad.firstDate} to ${pad.lastDate}).`);
@@ -704,96 +719,79 @@ const AppContent: React.FC = () => {
         reader.readAsText(file);
     };
 
-    const handleYardBalanceFileUpdate = (file: File) => {
-        if (!token) return;
-        const reader = new FileReader();
-        reader.onload = async (e) => {
-            try {
-                const text = e.target?.result as string;
-                const parsedData = parseFileContent(text);
-                const storedObject: StoredData<YardBalanceRow> = {
-                    fileName: file.name,
-                    lastUpdated: new Date().toISOString(),
-                    data: parsedData as YardBalanceRow[],
-                };
-                await saveOrgData(token, 'yard_balance', file.name, parsedData);
-                setYardBalanceData(storedObject);
-                setError(null);
-            } catch (err: any) {
-                setError(`Error parsing ${file.name}: ${err.message}`);
-            }
-        };
-        reader.onerror = () => setError(`Error reading file ${file.name}.`);
-        reader.readAsText(file);
+    const handleYardBalanceFileUpdate = async (file: File) => {
+        const revision = dataRevisions.current.yard_balance ?? null;
+        try {
+            const rows = parseFileContent(await file.text()) as YardBalanceRow[];
+            setYardBalanceData(await persistOrgFile('yard_balance', file.name, rows, revision));
+            setError(null);
+        } catch (err: any) {
+            setError(`Could not import ${file.name}. ${err.message}`);
+        }
     };
 
-    const handleDeleteYardBalance = () => {
-        if (!token) return;
-        setYardBalanceData(null);
-        saveOrgData(token, 'yard_balance', 'Cleared', []).catch(() => undefined);
+    const fileState = {
+        bonding: { current: bondingData, set: setBondingData },
+        indent: { current: indentData, set: setIndentData },
+        purchase: { current: purchaseData, set: setPurchaseData },
+        yard_balance: { current: yardBalanceData, set: setYardBalanceData },
     };
 
-    const handleDeleteData = (type: DataType | 'mapping') => {
-        if (!token) return;
-        if (type === 'bonding') {
-            setBondingData(null);
-            saveOrgData(token, 'bonding', 'Cleared', []).catch(() => undefined);
-        } else if (type === 'indent') {
-            setIndentData(null);
-            saveOrgData(token, 'indent', 'Cleared', []).catch(() => undefined);
-        } else if (type === 'purchase') {
-            setPurchaseData(null);
-            saveOrgData(token, 'purchase', 'Cleared', []).catch(() => undefined);
-        } else if (type === 'mapping') {
+    const handleDeleteData = async (type: DataType | 'mapping' | 'yard_balance') => {
+        if (type === 'mapping') {
             setCenterMapping(DEFAULT_CENTER_MAPPING);
-            setInfo("Center mapping reset to system defaults.");
-        }
-    };
-    
-    const handleManualAppend = (newRecords: any[], dataType: 'indent' | 'purchase') => {
-        if (!token) return;
-        const existingData = dataType === 'indent' ? indentData : purchaseData;
-        const setter = dataType === 'indent' ? setIndentData : setPurchaseData;
-
-        if (!existingData) {
-            const storedObject: StoredData<any> = { fileName: 'Manual Entry', lastUpdated: new Date().toISOString(), data: newRecords };
-            saveOrgData(token, dataType, storedObject.fileName, storedObject.data).catch(() => undefined);
-            setter(storedObject);
-            setInfo(`Saved ${newRecords.length} new records.`);
+            setInfo('Center mapping reset to system defaults.');
             return;
         }
-
-        const uniqueKeyFn = dataType === 'indent'
-            ? (row: any) => `${row.Code?.trim()}-${row['Indent Date']?.trim()}`
-            : (row: any) => `${row.Code?.trim()}-${row['Purchase Date']?.trim()}-${row['Indent Date']?.trim()}`;
-        const existingKeys = new Set(existingData.data.map(uniqueKeyFn));
-        const newUniqueRecords = newRecords.filter(row => !existingKeys.has(uniqueKeyFn(row)));
-        if (newUniqueRecords.length === 0) {
-            setInfo(`Append operation complete. No new records were found. All ${newRecords.length} records were duplicates.`);
-            return;
+        try {
+            await persistOrgFile(type, 'Cleared', []);
+            fileState[type].set(null);
+            setActiveCalculationId(null);
+            setError(null);
+        } catch (err: any) {
+            setError(err.message);
         }
-        const combinedData = [...existingData.data, ...newUniqueRecords];
-        const storedObject: StoredData<any> = { fileName: existingData.fileName || 'Manual Entry', lastUpdated: new Date().toISOString(), data: combinedData };
-        saveOrgData(token, dataType, storedObject.fileName, storedObject.data).catch(() => undefined);
-        setter(storedObject);
-        setActiveCalculationId(null);
-        setInfo(`Successfully appended ${newUniqueRecords.length} new records. ${newRecords.length - newUniqueRecords.length} duplicates were skipped.`);
     };
-    
-    const handleGridSave = (updatedData: any[], dataType: DataType) => {
-        if (!token) return;
-        const keyMap = {
-            bonding: { current: bondingData, setter: setBondingData },
-            indent: { current: indentData, setter: setIndentData },
-            purchase: { current: purchaseData, setter: setPurchaseData },
-        };
-        const { current, setter } = keyMap[dataType];
-        const storedObject: StoredData<any> = { fileName: current?.fileName || 'Edited Data', lastUpdated: new Date().toISOString(), data: updatedData };
-        saveOrgData(token, dataType, storedObject.fileName, storedObject.data).catch(() => undefined);
-        setter(storedObject);
-        setActiveCalculationId(null);
-        setInfo(`${dataType.charAt(0).toUpperCase() + dataType.slice(1)} data updated with ${updatedData.length} records.`);
-        closeDataGridModal();
+
+    const handleDeleteYardBalance = () => handleDeleteData('yard_balance');
+
+    const handleManualAppend = async (newRecords: any[], dataType: 'indent' | 'purchase') => {
+        const { current, set } = fileState[dataType];
+        const existing = current?.data ?? [];
+        const isPad = isPadIndent(existing);
+        const key = dataType === 'purchase' ? receiptIdentity : (row: any) =>
+            JSON.stringify([String(recordField(row, 'Code', 'c_Code') ?? '').trim(), parseBusinessDay(recordField(row, 'Indent Date'))]);
+        const existingKeys = new Set(existing.map(key));
+        const unique = newRecords.filter(row => {
+            const identity = key(row);
+            if (existingKeys.has(identity)) return false;
+            existingKeys.add(identity);
+            return true;
+        });
+        try {
+            if (isPad && unique.length) throw new Error('Update the Daily Indent Pad workbook to add or correct plant orders.');
+            if (unique.length) {
+                set(await persistOrgFile(dataType, current?.fileName ?? 'Manual Entry', [...existing, ...unique]));
+                setActiveCalculationId(null);
+            }
+            setError(null);
+            setInfo(`Added ${unique.length} records. Skipped ${newRecords.length - unique.length} duplicates.`);
+        } catch (err: any) {
+            setError(err.message);
+        }
+    };
+
+    const handleGridSave = async (updatedData: any[], dataType: DataType) => {
+        const { current, set } = fileState[dataType];
+        try {
+            set(await persistOrgFile(dataType, current?.fileName ?? 'Edited Data', updatedData, gridRevision.current));
+            setActiveCalculationId(null);
+            setError(null);
+            setInfo(`Saved ${updatedData.length} records.`);
+            closeDataGridModal();
+        } catch (err: any) {
+            setError(err.message);
+        }
     };
 
     const handleLoginSuccess = (session: { token: string; user: any }) => {
@@ -803,24 +801,17 @@ const AppContent: React.FC = () => {
         refreshOrganization();
     };
     
-    const handleClearAllData = () => {
-        if (!token) return;
-        if (window.confirm("Are you sure you want to clear all stored data for your organization? This cannot be undone.")) {
-            Promise.all([
-                saveOrgData(token, 'bonding', 'Cleared', []).catch(() => undefined),
-                saveOrgData(token, 'indent', 'Cleared', []).catch(() => undefined),
-                saveOrgData(token, 'purchase', 'Cleared', []).catch(() => undefined),
-                saveOrgData(token, 'yard_balance', 'Cleared', []).catch(() => undefined),
-            ]).finally(() => {
-                setBondingData(null);
-                setIndentData(null);
-                setPurchaseData(null);
-                setYardBalanceData(null);
-                setActiveCalculationId(null);
-                setCalculationHistory([]);
-                setInfo('All stored data for your organization has been cleared.');
-            });
-        }
+    const handleClearAllData = async () => {
+        if (!token || !window.confirm('Clear all uploaded data files for this organization?')) return;
+        const types = ['bonding', 'indent', 'purchase', 'yard_balance'] as const;
+        const outcomes = await Promise.allSettled(types.map(async type => {
+            await persistOrgFile(type, 'Cleared', []);
+            fileState[type].set(null);
+        }));
+        setActiveCalculationId(null);
+        const failed = outcomes.flatMap((outcome, i) => outcome.status === 'rejected' ? [types[i]] : []);
+        if (failed.length) setError(`Could not clear ${failed.join(', ')}. Refresh the data and try again.`);
+        else { setError(null); setInfo('All uploaded data files have been cleared.'); }
     };
 
     const handleLogout = () => {
@@ -972,7 +963,7 @@ const AppContent: React.FC = () => {
             onNavigate={navigate} onLogout={handleLogout} bondingData={bondingData}
             indentData={indentData} purchaseData={purchaseData} yardBalanceData={yardBalanceData}
             calculationHistory={calculationHistory}
-            infoMessage={info} onGoToCalculator={navigateToCalculator} onViewHistoryItem={handleViewHistoryItem}
+            infoMessage={info} errorMessage={error} onGoToCalculator={navigateToCalculator} onViewHistoryItem={handleViewHistoryItem}
             onClearAllData={handleClearAllData}
             orgSeasonStartDate={plantStartDate || null}
             deliveryLagDays={orgSettings?.deliveryLagDays}
@@ -1000,7 +991,7 @@ const AppContent: React.FC = () => {
         return <HistoryPage history={calculationHistory} onNavigate={navigate} onView={handleViewHistoryItem}
             onDelete={handleDeleteHistoryItem} onLogout={handleLogout} />;
     }
-    if (page === 'variance') return <VariancePage onNavigate={navigate} onLogout={handleLogout} />;
+    if (page === 'variance') return <VariancePage onNavigate={navigate} onLogout={handleLogout} seasonStart={orgSettings?.seasonStartDate ?? null} />;
     if (page === 'help') return <HelpPage onNavigate={navigate} onLogout={handleLogout} onRaiseTicket={handleRaiseTicket} />;
 
     return (

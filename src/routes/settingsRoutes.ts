@@ -46,7 +46,7 @@ const OPERATING_FIELDS: Record<string, { col: string; min: number; max: number; 
   defaultDailyRequirement: { col: 'default_daily_requirement', min: 0, max: 10_000_000, label: 'Default daily requirement' },
   standardStockCentre: { col: 'standard_stock_centre', min: 0, max: 10_000_000, label: 'Standard centre stock' },
   standardStockGate: { col: 'standard_stock_gate', min: 0, max: 10_000_000, label: 'Standard gate stock' },
-  plantCapacity: { col: 'plant_capacity', min: 0, max: 100_000, label: 'Plant capacity' },
+  plantCapacity: { col: 'plant_capacity', min: 0, max: 100, label: 'Plant capacity' },
 };
 
 /**
@@ -59,6 +59,10 @@ const MODEL_FIELDS: Record<string, { col: string; min: number; max: number; labe
   throughputWindowDays: { col: 'throughput_window_days', min: 1, max: 120, label: 'Throughput window (days)' },
   dweightFallbackThreshold: { col: 'dweight_fallback_threshold', min: 0, max: 1, label: 'D-weight fallback threshold' },
   phaseNormalMaxWeek: { col: 'phase_normal_max_week', min: 1, max: 60, label: 'Normal phase ends at week' },
+  maxDailyIndent: { col: 'max_daily_indent', min: 0, max: 10_000_000, label: 'Maximum daily indent' },
+  maxGateIndent: { col: 'max_gate_indent', min: 0, max: 10_000_000, label: 'Maximum gate indent' },
+  maxCentreIndent: { col: 'max_centre_indent', min: 0, max: 10_000_000, label: 'Maximum purchase-centre indent' },
+  maxYardStock: { col: 'max_yard_stock', min: 0, max: 10_000_000, label: 'Maximum projected yard stock' },
   phasePresurgeMaxWeek: { col: 'phase_presurge_max_week', min: 1, max: 60, label: 'Pre-surge phase ends at week' },
 };
 
@@ -87,6 +91,10 @@ const shape = (row: any, season: any) => ({
   phasePresurgeMaxWeek: num(row?.phase_presurge_max_week, 15),
   gateMatchPattern: row?.gate_match_pattern ?? 'GATE',
 
+  maxDailyIndent: num(row?.max_daily_indent, 0),
+  maxGateIndent: num(row?.max_gate_indent, 0),
+  maxCentreIndent: num(row?.max_centre_indent, 0),
+  maxYardStock: num(row?.max_yard_stock, 0),
   updatedAt: row?.updated_at ?? null,
 });
 

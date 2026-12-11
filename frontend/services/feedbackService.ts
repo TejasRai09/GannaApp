@@ -1,3 +1,5 @@
+import { parseBusinessDay, parseQuintals, recordField, receiptIdentity } from '../../src/domain/operatingData';
+import { isPadIndent } from './indentPadParser';
 /**
  * Version 2 feedback loop — client for /api/feedback.
  *
@@ -134,6 +136,8 @@ export interface Scorecard {
     with_arrived: number;
     /** Delivery days held back because their cane is still arriving. */
     days_still_arriving: number;
+    closed_days?: number;
+    unscored_closed_days?: number;
   };
 }
 
@@ -165,39 +169,11 @@ export const appExpectedArrival = (row: IndentResultRow): number | null =>
 export const getReasonCodes = (token: string) =>
   apiFetch<{ ok: boolean; reasonCodes: ReasonCode[] }>('/api/feedback/reason-codes', { token });
 
-/**
- * Save what the app recommended. Called after each calculation run; safe to
- * call repeatedly for the same day, as it only overwrites the app's own
- * columns and leaves any plant-team entry or outcome untouched.
- */
-export const savePredictions = (
-  token: string,
-  deliveryDate: Date,
-  rows: IndentResultRow[],
-  isGateMap: Map<string, boolean>,
-  runId?: number,
-  maturityMethod: 'model' | 'nowcast' = 'model',
-) =>
-  apiFetch<{ ok: boolean; saved: number }>('/api/feedback/predictions', {
+export const publishPrediction = (token: string, runId: string) =>
+  apiFetch<{ ok: boolean; deliveryDate: string }>('/api/feedback/predictions', {
     method: 'POST',
     token,
-    body: JSON.stringify({
-      deliveryDate: toIsoDate(deliveryDate),
-      runId,
-      method: maturityMethod,
-      rows: rows.map((r) => ({
-        centreId: r.centreId,
-        centreName: r.centreName,
-        isGate: isGateMap.get(r.centreId) ?? false,
-        appIndent: r.indentToRaise,
-        appExpectedArrival: appExpectedArrival(r),
-        excelIndent: r.dWeightIndent,
-        requirement: r.mlAdjusted ?? r.adjusted,
-        forecastT3: r.forecastT3,
-        mlMaturity: r.mlMaturity,
-        weekOfSeason: r.weekOfSeason,
-      })),
-    }),
+    body: JSON.stringify({ runId }),
   });
 
 /**
@@ -242,11 +218,12 @@ export const saveOutcomes = (
   deliveryDate: Date,
   rows: { centreId: string; actualIndent?: number | null; actualArrival?: number | null }[],
   source: 'manual' | 'import' = 'import',
+  decidedIndent = false,
 ) =>
   apiFetch<{ ok: boolean; updated: number }>('/api/feedback/outcomes', {
     method: 'POST',
     token,
-    body: JSON.stringify({ deliveryDate: toIsoDate(deliveryDate), rows, source }),
+    body: JSON.stringify({ deliveryDate: deliveryDate.toISOString().slice(0, 10), rows, source, decidedIndent }),
   });
 
 /**
@@ -267,103 +244,67 @@ export const syncOutcomes = async (
   purchaseRows: any[],
   dates: Date[],
   centerMapping: { [k: string]: string } = {},
-): Promise<{ days: number; rowsWritten: number }> => {
-  const pick = (row: any, keys: string[]): string => {
-    for (const k of keys) {
-      for (const actual of Object.keys(row)) {
-        if (actual.trim().toLowerCase() === k.toLowerCase()) {
-          const v = row[actual];
-          if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
-        }
-      }
+): Promise<{ days: number; rowsWritten: number; failed: string[] }> => {
+  const today = toIsoDate(new Date());
+  const purchaseDays = new Set<string>();
+  const seen = new Set<string>();
+  const purchases = purchaseRows.filter(row => {
+    const day = parseBusinessDay(recordField(row, 'Purchase Date'));
+    if (!day || day >= today) return false;
+    const identity = receiptIdentity(row);
+    if (seen.has(identity)) return false;
+    seen.add(identity);
+    purchaseDays.add(day);
+    return true;
+  });
+  const byDelivery = (rows: any[]) => {
+    const totals = new Map<string, Map<string, number>>();
+    for (const row of rows) {
+      const day = parseBusinessDay(recordField(row, 'Indent Date'));
+      const code = String(recordField(row, 'Code', 'c_Code') ?? '').trim();
+      const qty = parseQuintals(recordField(row, 'Qty in Qtls', 'Qty'));
+      if (!day || !code || qty === null) continue;
+      const centre = centerMapping[code] || code;
+      const centres = totals.get(day) ?? new Map<string, number>();
+      centres.set(centre, (centres.get(centre) ?? 0) + qty);
+      totals.set(day, centres);
     }
-    return '';
-  };
-  const qty = (row: any) => Number(pick(row, ['Qty in Qtls', 'Qty'])) || 0;
-  const mapped = (code: string) => centerMapping[code] || code;
-
-  // Bucket both files by delivery date once, rather than re-scanning per day.
-  const byDate = (rows: any[], dateKeys: string[]) => {
-    const out = new Map<string, Map<string, number>>();
-    for (const r of rows) {
-      const raw = pick(r, dateKeys);
-      if (!raw) continue;
-      const d = parseLooseDate(raw);
-      if (!d) continue;
-      const key = toIsoDate(d);
-      const centre = mapped(pick(r, ['Code', 'c_Code']));
-      if (!centre) continue;
-      if (!out.has(key)) out.set(key, new Map());
-      const m = out.get(key)!;
-      m.set(centre, (m.get(centre) || 0) + qty(r));
-    }
-    return out;
+    return totals;
   };
 
-  const indentByDate = byDate(indentRows, ['Indent Date']);
-  const arrivalByDate = byDate(purchaseRows, ['Indent Date']);
-
-  // How far the purchase file reaches. Cane for an order lands over four days
-  // (D1 to D4), so once the file covers the delivery day plus three, every
-  // arrival that is ever going to be recorded for it is in. From then on a
-  // centre that ordered and has no purchase rows received NOTHING, and that is
-  // an outcome, not a gap. Sending null for it made the scorecard drop the
-  // centre entirely: RATANGANJ III ordered 324 qtl for 20 November and got
-  // nothing, and the scorecard's "you ordered" came out 324 short of the
-  // indent file.
-  let lastPurchaseIso = '';
-  for (const r of purchaseRows) {
-    const raw = pick(r, ['Purchase Date']);
-    const d = raw ? parseLooseDate(raw) : null;
-    if (!d) continue;
-    const iso = toIsoDate(d);
-    if (iso > lastPurchaseIso) lastPurchaseIso = iso;
-  }
-
-  let days = 0, rowsWritten = 0;
-  for (const d of dates) {
-    const key = toIsoDate(d);
-    const ind = indentByDate.get(key);
-    const arr = arrivalByDate.get(key);
-    if (!ind && !arr) continue;
-
-    const settled = lastPurchaseIso !== ''
-      && toIsoDate(new Date(d.getTime() + 3 * 86400000)) <= lastPurchaseIso;
-    const centres = new Set<string>([...(ind?.keys() ?? []), ...(arr?.keys() ?? [])]);
-    const rows = Array.from(centres).map((centreId) => ({
+  const indents = byDelivery(indentRows);
+  const arrivals = byDelivery(purchases);
+  const decidedIndent = isPadIndent(indentRows);
+  let days = 0;
+  let rowsWritten = 0;
+  const failed: string[] = [];
+  for (const date of dates) {
+    const day = date.toISOString().slice(0, 10);
+    const ind = indents.get(day);
+    const settled = [0, 1, 2, 3].every(offset => {
+      const at = new Date(day + 'T00:00:00Z');
+      at.setUTCDate(at.getUTCDate() + offset);
+      return purchaseDays.has(at.toISOString().slice(0, 10));
+    });
+    const arr = settled ? arrivals.get(day) : undefined;
+    const centres = new Set([...(ind?.keys() ?? []), ...(arr?.keys() ?? [])]);
+    const rows = [...centres].map(centreId => ({
       centreId,
       actualIndent: ind?.get(centreId) ?? null,
-      actualArrival: arr?.get(centreId)
-        ?? (settled && (ind?.get(centreId) ?? 0) > 0 ? 0 : null),
+      actualArrival: arr?.get(centreId) ?? null,
     }));
-    if (rows.length === 0) continue;
-
+    if (!rows.length) continue;
     try {
-      const r = await saveOutcomes(token, d, rows, 'import');
-      rowsWritten += r.updated;
-      days++;
+      const result = await saveOutcomes(token, date, rows, 'import', decidedIndent);
+      if (result.updated > 0) {
+        rowsWritten += result.updated;
+        days++;
+      }
     } catch {
-      // A day with no prediction rows yet simply has nothing to attach to.
-      // That is normal when backfilling, so it must not abort the sweep.
+      failed.push(day);
     }
   }
-  return { days, rowsWritten };
-};
-
-/** Handles the dd-mm-yyyy / dd-MMM-yyyy / ISO forms the uploaded files use. */
-const parseLooseDate = (s: string): Date | null => {
-  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
-  if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
-
-  const MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
-  const m = /^(\d{1,2})[-/\s]([A-Za-z]{3,}|\d{1,2})[-/\s](\d{2,4})/.exec(s);
-  if (!m) return null;
-  const day = Number(m[1]);
-  const mon = /^\d+$/.test(m[2]) ? Number(m[2]) - 1 : MONTHS.indexOf(m[2].slice(0, 3).toLowerCase());
-  let year = Number(m[3]);
-  if (year < 100) year += 2000;
-  if (mon < 0 || mon > 11 || !day) return null;
-  return new Date(year, mon, day);
+  return { days, rowsWritten, failed };
 };
 
 export const getLedger = (token: string, from: Date, to: Date, centreId = 'all') =>
@@ -372,13 +313,13 @@ export const getLedger = (token: string, from: Date, to: Date, centreId = 'all')
     { token },
   );
 
-export const getScorecardRows = (token: string, from: Date, to: Date, view: 'improved' | 'asran' = 'asran') =>
+export const getScorecardRows = (token: string, from: Date, to: Date, view: 'improved' | 'asran' | 'replay' = 'asran') =>
   apiFetch<{ ok: boolean; rows: ScorecardRow[] }>(
     `/api/feedback/scorecard/rows?from=${toIsoDate(from)}&to=${toIsoDate(to)}&view=${view}`,
     { token },
   );
 
-export const getScorecard = (token: string, from: Date, to: Date, view: 'improved' | 'asran' = 'asran') =>
+export const getScorecard = (token: string, from: Date, to: Date, view: 'improved' | 'asran' | 'replay' = 'asran') =>
   apiFetch<{ ok: boolean } & Scorecard>(
     `/api/feedback/scorecard?from=${toIsoDate(from)}&to=${toIsoDate(to)}&view=${view}`,
     { token },

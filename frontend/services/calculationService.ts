@@ -1,3 +1,4 @@
+import { parseBusinessDay, parseQuintals, receiptIdentity } from '../../src/domain/operatingData';
 
 import type { 
     CalculationResults, 
@@ -53,16 +54,21 @@ const findValue = (row: { [key: string]: any }, possibleKeys: string[]): string 
 
 
 // --- Data Normalization ---
+const parseInputDay = (value: unknown) => {
+    const day = parseBusinessDay(value);
+    return day ? new Date(day + 'T00:00:00Z') : null;
+};
+
 const normalizeIndents = (data: any[], centerMapping: { [key: string]: string }): NormalizedIndent[] => {
     const indentMap = new Map<string, { centreId: string; raisedFor: Date; qty: number }>(); // key: 'centreId-dateISO'
 
     for (const row of data) {
-        const originalCentreId = findValue(row, ['Code'])?.trim();
+        const originalCentreId = findValue(row, ['Code', 'c_Code'])?.trim();
         if (!originalCentreId) continue;
 
         const centreId = centerMapping[originalCentreId] || originalCentreId;
-        const raisedFor = parseDate(findValue(row, ['Indent Date']) as string);
-        const qty = parseFloat(findValue(row, ['Qty in Qtls', 'Qty']) || '0');
+        const raisedFor = parseInputDay(findValue(row, ['Indent Date']));
+        const qty = (parseQuintals(findValue(row, ['Qty in Qtls', 'Qty'])) ?? 0);
 
         if (centreId && raisedFor && qty > 0) {
             const key = `${centreId}-${raisedFor.toISOString()}`;
@@ -79,14 +85,20 @@ const normalizeIndents = (data: any[], centerMapping: { [key: string]: string })
 };
 
 const normalizePurchases = (data: any[], centerMapping: { [key: string]: string }): NormalizedPurchase[] => {
-    return data.map(row => {
-        const originalCentreId = findValue(row, ['Code'])?.trim();
+    const seen = new Set<string>();
+    return data.filter(row => {
+        const identity = receiptIdentity(row);
+        if (seen.has(identity)) return false;
+        seen.add(identity);
+        return true;
+    }).map(row => {
+        const originalCentreId = findValue(row, ['Code', 'c_Code'])?.trim();
         const centreId = originalCentreId ? (centerMapping[originalCentreId] || originalCentreId) : undefined;
         return {
             centreId: centreId,
-            purchaseDate: parseDate(findValue(row, ['Purchase Date']) as string),
-            raisedFor: parseDate(findValue(row, ['Indent Date']) as string),
-            qty: parseFloat(findValue(row, ['Qty in Qtls', 'Qty']) || '0')
+            purchaseDate: parseInputDay(findValue(row, ['Purchase Date'])),
+            raisedFor: parseInputDay(findValue(row, ['Indent Date'])),
+            qty: (parseQuintals(findValue(row, ['Qty in Qtls', 'Qty'])) ?? 0)
         };
     }).filter(item => 
         item.centreId && 
@@ -98,13 +110,13 @@ const normalizePurchases = (data: any[], centerMapping: { [key: string]: string 
 const normalizeBonding = (data: any[], centerMapping: { [key: string]: string }, gatePattern = 'GATE'): NormalizedBonding[] => {
     const bondingByCenter = new Map<string, { name: string; qty: number; isGate: boolean }>();
     data.forEach(row => {
-        const originalId = findValue(row, ['Code'])?.trim();
+        const originalId = findValue(row, ['Code', 'c_Code'])?.trim();
         if (!originalId) return;
 
         const id = centerMapping[originalId] || originalId;
         const name = findValue(row, ['Center', 'Center Name'])?.trim();
         const qtyStr = findValue(row, ['Bonding']);
-        const qty = parseFloat(qtyStr || '0');
+        const qty = (parseQuintals(qtyStr) ?? 0);
 
         if (id && name && qty > 0) {
             const existing = bondingByCenter.get(id) || { name, qty: 0, isGate: false };
@@ -509,11 +521,11 @@ export const calculateIndentRun = (source: CalculationInputs) => {
         // The daily files record delivery dates for orders and receipt dates for purchases.
         // With a fixed lead time, orders for the new delivery day were not yet placed.
         indentData: source.indentData.filter(row => {
-            const date = parseDate(findValue(row, ['Indent Date']));
+            const date = parseInputDay(findValue(row, ['Indent Date']));
             return date !== null && date < deliveryDate;
         }),
         purchaseData: source.purchaseData.filter(row => {
-            const date = parseDate(findValue(row, ['Purchase Date']));
+            const date = parseInputDay(findValue(row, ['Purchase Date']));
             return date !== null && date < currentDate;
         }),
     };
@@ -533,6 +545,13 @@ const calculateAtDecisionDate = (inputs: CalculationInputs): CalculationResults 
     const DWEIGHT_FALLBACK = inputs.dweightFallbackThreshold ?? 0.1;
     const GATE_PATTERN     = inputs.gateMatchPattern ?? 'GATE';
 
+    if (!Number.isFinite(plantCapacity) || plantCapacity < 0 || plantCapacity > 100) {
+        throw new Error('Plant capacity must be between 0% and 100%.');
+    }
+    if ([totalDailyRequirement, standardStockCentre, standardStockGate, availableStockCentre, availableStockGate]
+        .some(value => !Number.isFinite(value) || value < 0)) {
+        throw new Error('Enter valid non-negative requirements and yard stock.');
+    }
     const plantStartDate = parseDate(plantStartDateStr);
     if (!plantStartDate) throw new Error('Set a valid season start date before calculating.');
     
@@ -564,6 +583,13 @@ const calculateAtDecisionDate = (inputs: CalculationInputs): CalculationResults 
     const windDownPlan = plannedDailyIndent && Number.isFinite(plannedDailyIndent) && plannedDailyIndent > 0
         ? plannedDailyIndent * (1 - millImpact) : null;
     
+    if (effectiveRequirement > 0 && windDownPlan === null) {
+        const yardHeadroom = Math.max(0, standardStockGate + standardStockCentre - availableStockGate - availableStockCentre);
+        if (totalForecastT3 >= effectiveRequirement + yardHeadroom) {
+            throw new Error('Committed deliveries already meet or exceed demand and standard yard headroom. Review the existing orders before calculating.');
+        }
+    }
+
     if (millConstraint) {
         riskAnalysis.push({
             date: t_plus_3,
@@ -826,6 +852,49 @@ const calculateAtDecisionDate = (inputs: CalculationInputs): CalculationResults 
             correctionApplied: false,
         };
     });
+
+    const gateOrder = tableData.filter(row => row.isGate).reduce((sum, row) => sum + row.indentToRaise, 0);
+    const centreOrder = tableData.filter(row => !row.isGate).reduce((sum, row) => sum + row.indentToRaise, 0);
+    const totalOrder = gateOrder + centreOrder;
+    const approved = inputs.operatingLimits;
+    const limitChecks = [
+        [totalOrder, approved?.maxDailyIndent, 'mill-wide indent'],
+        [gateOrder, approved?.maxGateIndent, 'gate indent'],
+        [centreOrder, approved?.maxCentreIndent, 'purchase-centre indent'],
+        [Math.max(0, availableStockGate + availableStockCentre + totalForecastT3
+            + tableData.reduce((sum, row) => sum + row.indentToRaise * (row.mlMaturity ?? 0), 0)
+            - effectiveRequirement), approved?.maxYardStock, 'projected yard stock'],
+    ] as const;
+    for (const [amount, limit, label] of limitChecks) {
+        if (limit && amount > limit && totalOrder > 0) {
+            throw new Error(`The ${label} is ${Math.round(amount).toLocaleString('en-IN')} qtl, above the approved ${limit.toLocaleString('en-IN')} qtl limit. Review the plan before placing an order.`);
+        }
+    }
+    if (!approved?.maxDailyIndent && windDownPlan === null && effectiveRequirement > 0
+        && totalOrder > 2 * tableData.reduce((sum, row) => sum + Math.max(0, row.mlAdjusted ?? row.adjusted), 0)) {
+        throw new Error('The recommendation exceeds twice the stock-adjusted requirement. Check the delivery rates and confirm the mill’s operating limit.');
+    }
+
+    if (effectiveRequirement > 0 && windDownPlan === null) {
+        // A date present in the file can still be a partial export. Compare
+        // yesterday with the recent received volume for each delivery group.
+        const gateIds = new Set(nBonding.filter(row => row.isGate).map(row => row.centreId));
+        const periods = new Map<string, number[]>();
+        for (const receipt of nPurchases) {
+            const age = Math.round((currentDate.getTime() - receipt.purchaseDate.getTime()) / 86400000);
+            if (age < 1 || age > 8 || !receipt.centreId) continue;
+            const group = gateIds.has(receipt.centreId) ? 'mill gate' : 'purchase centres';
+            const volumes = periods.get(group) ?? Array<number>(8).fill(0);
+            volumes[age - 1] += receipt.qty;
+            periods.set(group, volumes);
+        }
+        for (const [group, volumes] of periods) {
+            const recent = volumes.slice(1).filter(v => v > 0).sort((a, b) => a - b);
+            if (recent.length >= 4 && volumes[0] < recent[Math.floor(recent.length / 2)] * 0.25) {
+                throw new Error(`Yesterday’s receipts for the ${group} are unusually low. Verify the complete purchase export or confirm a delivery disruption with the plant before placing the order.`);
+            }
+        }
+    }
 
     const overallBand = getOverallBand(weekOfSeason, phase as BandPhase);
     const overallAdjustmentFactor = 1.0; // no scaling — matches Excel

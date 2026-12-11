@@ -364,6 +364,18 @@ export const SeasonControl: React.FC<Props> = ({ token, orgId, orgName }) => {
                             label="Pre-surge phase ends" suffix="week"
                             hint="Must be after the normal phase ends, or there is no pre-surge period at all."
                             value={val('phasePresurgeMaxWeek')} onChange={set('phasePresurgeMaxWeek')} />
+                        <ParamField label="Maximum daily indent" suffix="qtl"
+                            hint="Enter the approved plant limit. Zero leaves this limit unset."
+                            value={val('maxDailyIndent')} onChange={set('maxDailyIndent')} />
+                        <ParamField label="Maximum gate indent" suffix="qtl"
+                            hint="Enter the approved plant limit. Zero leaves this limit unset."
+                            value={val('maxGateIndent')} onChange={set('maxGateIndent')} />
+                        <ParamField label="Maximum purchase-centre indent" suffix="qtl"
+                            hint="Enter the approved plant limit. Zero leaves this limit unset."
+                            value={val('maxCentreIndent')} onChange={set('maxCentreIndent')} />
+                        <ParamField label="Maximum projected yard stock" suffix="qtl"
+                            hint="Enter the approved plant limit. Zero leaves this limit unset."
+                            value={val('maxYardStock')} onChange={set('maxYardStock')} />
                         <ParamField
                             label="Gate name contains" type="text"
                             hint="How a gate centre is recognised from its name. Was hardcoded, so renaming a centre silently broke gate allocation."

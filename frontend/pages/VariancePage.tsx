@@ -46,6 +46,7 @@ import './dashboard.css';
 import './variance.css';
 
 interface Props {
+    seasonStart: string | null;
     onNavigate: (p: Page) => void;
     onLogout: () => void;
 }
@@ -156,16 +157,14 @@ const AccuracyCard: React.FC<{
     </div>
 );
 
-export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
+export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStart }) => {
     const { token } = useAuth();
 
     // Opens on 30 days so every finished day with a real run is scored; a
     // 7-day window only ever holds about five, as its last three days are
     // still arriving.
     const [days, setDays] = useState(30);
-    // The current method. Its predictions from 8 Dec 2026 on, and for earlier
-    // days its re-run; the earlier method's record stays in the database.
-    const view = 'improved' as const;
+    const [view, setView] = useState<'improved' | 'asran' | 'replay'>('improved');
     const [score, setScore] = useState<Scorecard | null>(null);
     const [rows, setRows] = useState<ScorecardRow[]>([]);
     /** Delivery date shown in the By centre table, or 'all' for the period. */
@@ -175,8 +174,9 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
 
     const { from, to } = useMemo(() => {
         const today = new Date();
-        return { from: addDays(today, -days), to: addDays(today, 7) };
-    }, [days]);
+        return { from: days === 0 && seasonStart ? new Date(seasonStart + 'T12:00:00') : addDays(today, -days),
+            to: addDays(today, 7) };
+    }, [days, seasonStart]);
 
     const load = useCallback(async () => {
         if (!token) return;
@@ -310,7 +310,14 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                 <option value={7}>Last 7 days</option>
                                 <option value={30}>Last 30 days</option>
                                 <option value={90}>Last 90 days</option>
-                                <option value={365}>Whole season</option>
+                                {seasonStart && <option value={0}>Whole season</option>}
+                            </select>
+                            <select aria-label="Forecast source" value={view}
+                                onChange={e => setView(e.target.value as typeof view)}
+                                className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium">
+                                <option value="improved">Current method + replay</option>
+                                <option value="asran">Forecasts as issued</option>
+                                <option value="replay">Historical replay only</option>
                             </select>
                         </div>
                         <button
@@ -412,7 +419,8 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                             <span className="scorecard-panel-icon"><CalendarDays size={18} aria-hidden="true" /></span>
                             <div>
                                 <h2 id="scorecard-days" className="dashboard-panel-title">Day by day</h2>
-                                <p>Daily totals across all centres · qtl</p>
+                                <p>Daily totals for fully scored delivery dates · qtl</p>
+                                {!!score?.coverage.unscored_closed_days && <p>{score.coverage.unscored_closed_days} closed day(s) excluded because the comparison does not cover the full requirement.</p>}
                             </div>
                         </div>
                         <div className="dashboard-table-scroll scorecard-scroll max-h-[460px]" tabIndex={0} role="region" aria-labelledby="scorecard-days">

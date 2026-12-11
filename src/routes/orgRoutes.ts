@@ -111,9 +111,9 @@ router.put('/:id', requireAuth, requireSuperadmin, async (req: AuthRequest, res)
 
     await pool.query(
       `UPDATE organizations
-       SET name = ?, type = ?, is_active = ?
+       SET name = ?, type = ?, session_version = session_version + (is_active <> ?), is_active = ?
        WHERE id = ?`,
-      [newName, newType, newIsActive, id]
+      [newName, newType, newIsActive, newIsActive, id]
     );
 
     res.json({ ok: true });

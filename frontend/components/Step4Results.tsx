@@ -11,6 +11,9 @@ import { TabHeader } from './TabHeader';
 import { SimulationModal } from './SimulationModal';
 import { RiskAlertBanner } from './RiskAlertBanner';
 import { parseDate } from '../services/dateUtils';
+import { parseBusinessDay } from '../../src/domain/operatingData';
+import { useAuth } from '../context/AuthContext';
+import { publishPrediction } from '../services/feedbackService';
 import { Calculator, BarChart3, TestTube2, ClipboardList, CheckSquare, RefreshCcw, FileSpreadsheet, FlaskConical } from 'lucide-react';
 
 type ActiveTab = 'summary' | 'indent_calc' | 'validation' | 'maturity' | 'forecast' | 'full_maturity';
@@ -81,6 +84,9 @@ interface Step4ResultsProps {
 export const Step4Results: React.FC<Step4ResultsProps> = ({ activeCalculation, onStartNew, setIsLogicModalOpen, currentDate, bondingData, indentData, purchaseData, onSaveSimulation, isReadOnly = false }) => {
     const [activeTab, setActiveTab] = useState<ActiveTab>('summary');
     const [isSimulationModalOpen, setIsSimulationModalOpen] = useState(false);
+    const { token } = useAuth();
+    const [publishing, setPublishing] = useState(false);
+    const [publication, setPublication] = useState<{ runId: string; text: string; error?: boolean }>();
 
     // FIX: Safely parse the currentDate from calculation inputs to avoid RangeError
     const safeCurrentDateString = useMemo(() => {
@@ -109,6 +115,21 @@ export const Step4Results: React.FC<Step4ResultsProps> = ({ activeCalculation, o
     
     const calculationResults = activeCalculation.results;
     const headerInfo = TAB_CONTENT[activeTab];
+    const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+    const isCurrent = parseBusinessDay(activeCalculation.inputs.currentDate) === today;
+    const publish = async () => {
+        if (!token || !window.confirm('Publish this forecast to the Scorecard for its delivery date?')) return;
+        const runId = activeCalculation.id;
+        setPublishing(true);
+        try {
+            await publishPrediction(token, runId);
+            setPublication({ runId, text: 'Forecast published to the Scorecard.' });
+        } catch (err) {
+            setPublication({ runId, error: true, text: err instanceof Error ? err.message : 'Forecast could not be published.' });
+        } finally {
+            setPublishing(false);
+        }
+    };
 
     const getIcon = (tab: ActiveTab) => {
         switch(tab) {
@@ -145,6 +166,13 @@ export const Step4Results: React.FC<Step4ResultsProps> = ({ activeCalculation, o
                        Back to History
                     </button>
                     ) : (<>
+                    {isCurrent && !activeCalculation.isScenario && activeCalculation.hasDecisionSnapshot && (
+                        <button type="button" onClick={publish}
+                            disabled={publishing || (publication?.runId === activeCalculation.id && !publication.error)}
+                            className="rounded-lg bg-[#003580] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                            {publishing ? 'Publishing…' : 'Publish forecast'}
+                        </button>
+                    )}
                     <button
                         onClick={() => setIsSimulationModalOpen(true)}
                         className="flex items-center justify-center gap-2 px-4 py-2 bg-indigo-50 text-indigo-700 font-semibold text-sm rounded-lg border border-indigo-200 hover:bg-indigo-100 transition-colors"
@@ -160,6 +188,11 @@ export const Step4Results: React.FC<Step4ResultsProps> = ({ activeCalculation, o
                     </>)}
                 </div>
             </div>
+            {publication?.runId === activeCalculation.id && (
+                <p role={publication.error ? 'alert' : 'status'} className={publication.error ? 'text-sm text-red-700' : 'text-sm text-emerald-700'}>
+                    {publication.text}
+                </p>
+            )}
 
             <div className="bg-slate-50 p-2 rounded-xl border">
                 <div className="border-b border-slate-200 px-4 bg-white rounded-t-lg">
@@ -190,9 +223,6 @@ export const Step4Results: React.FC<Step4ResultsProps> = ({ activeCalculation, o
                             <IndentTable
                                 results={calculationResults}
                                 calculationName={activeCalculation.name}
-                                currentDate={parseDate(activeCalculation.inputs.currentDate) ?? undefined}
-                                deliveryLagDays={activeCalculation.inputs.deliveryLagDays}
-                                isScenario={activeCalculation.isScenario}
                             />
                         </div>
                     )}

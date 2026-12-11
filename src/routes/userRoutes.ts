@@ -102,7 +102,7 @@ router.delete('/:id', requireAuth, async (req: AuthRequest, res) => {
       return res.status(403).json({ ok: false, error: 'Forbidden' });
     }
 
-    await pool.query(`DELETE FROM users WHERE id = ?`, [id]);
+    await pool.query(`UPDATE users SET is_active=0, session_version=session_version+1 WHERE id=? AND is_active=1`, [id]);
 
     res.json({ ok: true, id });
   } catch (err) {

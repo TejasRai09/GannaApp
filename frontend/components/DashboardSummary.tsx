@@ -1,3 +1,4 @@
+import { parseBusinessDay, parseQuintals, receiptIdentity } from '../../src/domain/operatingData';
 /**
  * The dashboard: the season so far, the latest indent, accuracy, two charts,
  * and the last complete days.
@@ -20,7 +21,7 @@ import {
 } from 'lucide-react';
 import type { CalculationRun, IndentResultRow, StoredData, YardBalanceRow } from '../types';
 import { useAuth } from '../context/AuthContext';
-import { addDays, parseDate } from '../services/dateUtils';
+import { addDays } from '../services/dateUtils';
 import { isPadIndent } from '../services/indentPadParser';
 import {
     getScorecard, fulfilmentPct, biasPct, toIsoDate,
@@ -60,10 +61,7 @@ const signedPct = (part: number, whole: number) =>
 const signedQtl = (v: number) => `${v > 0 ? '+' : ''}${qtl(v)}`;
 
 const DAY_MS = 86400000;
-const isoOf = (v: unknown): string | null => {
-    const d = parseDate(v);
-    return d ? d.toISOString().slice(0, 10) : null;
-};
+const isoOf = parseBusinessDay;
 const addDaysIso = (iso: string, n: number) =>
     new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 const daysFrom = (a: string, b: string) =>
@@ -86,7 +84,7 @@ const pick = (row: any, names: string[]): any => {
     }
     return undefined;
 };
-const qtyOf = (row: any) => parseFloat(String(pick(row, ['Qty in Qtls', 'Qty']) ?? '').replace(/,/g, '')) || 0;
+const qtyOf = (row: any) => parseQuintals(pick(row, ['Qty in Qtls', 'Qty'])) ?? 0;
 const isGateRow = (r: IndentResultRow) => r.isGate ?? /gate/i.test(r.centreName || '');
 
 // ── Small pieces ─────────────────────────────────────────────────────────────
@@ -355,11 +353,15 @@ export const DashboardSummary: React.FC<Props> = (props) => {
         const arrivalsByIndent = new Map<string, number[]>();
         let lastPurchase = '';
         let firstPurchase = '';
+        const seenReceipts = new Set<string>();
         for (const r of purchaseData?.data ?? []) {
             const k = isoOf(pick(r, ['Purchase Date']));
             // Up to yesterday only. A file exported during the day holds part
             // of today, and part of a day is not that day's receipts.
             if (!k || k > yesterdayIso) continue;
+            const identity = receiptIdentity(r);
+            if (seenReceipts.has(identity)) continue;
+            seenReceipts.add(identity);
             const q = qtyOf(r);
             receivedByDay.set(k, (receivedByDay.get(k) || 0) + q);
             if (k > lastPurchase) lastPurchase = k;
@@ -821,7 +823,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                         sub={periodLine}
                         info={<>
                             <p>How close each indent came to the Required cane, on days whose cane has finished arriving.</p>
-                            <p>Same numbers as the Scorecard page.</p>
+                            <p>Only dates whose centre results cover the full requirement are scored. The current method includes historical replays where an issued forecast is unavailable.</p>
                         </>}
                     />
                     <div className="mt-5 flex-1 flex flex-col">
@@ -830,7 +832,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                         ) : !score ? (
                             <Loading />
                         ) : !o || scoredDays === 0 ? (
-                            <Muted>No complete days yet.</Muted>
+                            <Muted>No delivery days with full comparison coverage yet.</Muted>
                         ) : (() => {
                             const plantAcc = fulfilmentPct(o.plantAbsError, o.requirement);
                             const appAcc = fulfilmentPct(o.appAbsError, o.requirement);

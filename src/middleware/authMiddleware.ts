@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import { pool } from '../db';
 
 /**
  * Three roles, plus superadmin for platform-level work across organisations.
@@ -27,13 +28,16 @@ export interface AuthPayload {
   orgId: number;
   role: Role | string;
   email?: string;
+  sessionVersion?: number;
+  orgVersion?: number;
+  impersonator?: { id: number; sessionVersion: number };
 }
 
 export interface AuthRequest extends Request {
   user?: AuthPayload;
 }
 
-export const requireAuth = (req: AuthRequest, res: Response, next: NextFunction) => {
+export const requireAuth = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const authHeader = req.headers.authorization;
 
@@ -50,13 +54,31 @@ export const requireAuth = (req: AuthRequest, res: Response, next: NextFunction)
     }
 
     const decoded = jwt.verify(token, secret) as AuthPayload;
-    req.user = decoded;
+    const [[user]]: any = await pool.query(
+      `SELECT u.id, u.org_id, u.role, u.email, u.session_version, o.session_version AS org_version,
+              o.is_active AS org_active, a.is_active AS actor_active, a.role AS actor_role,
+              a.session_version AS actor_version
+         FROM users u LEFT JOIN organizations o ON o.id=u.org_id
+         LEFT JOIN users a ON a.id=? WHERE u.id=? AND u.is_active=1`,
+      [decoded.impersonator?.id ?? null, decoded.id],
+    );
+    if (!user || Number(user.org_id) !== Number(decoded.orgId) || user.role !== decoded.role
+        || Number(user.session_version) !== (decoded.sessionVersion ?? 0)
+        || (user.role !== 'superadmin' && (!user.org_active || Number(user.org_version) !== (decoded.orgVersion ?? 0)))
+        || (decoded.impersonator && (!user.actor_active || user.actor_role !== 'superadmin'
+            || Number(user.actor_version) !== decoded.impersonator.sessionVersion))) {
+      return res.status(401).json({ ok: false, error: 'Session revoked. Sign in again.' });
+    }
+    req.user = { ...decoded, email: user.email, sessionVersion: Number(user.session_version) };
 
     next();
   } catch (err) {
     // An expired token is routine, not an incident — do not log it as an error.
     const expired = (err as Error)?.name === 'TokenExpiredError';
-    if (!expired) console.error('Auth error:', err);
+    if (!expired && !(err instanceof jwt.JsonWebTokenError)) {
+      console.error('Auth lookup error:', err);
+      return res.status(503).json({ error: 'Sign-in verification is temporarily unavailable.' });
+    }
     return res.status(401).json({ error: expired ? 'Session expired' : 'Invalid token' });
   }
 };

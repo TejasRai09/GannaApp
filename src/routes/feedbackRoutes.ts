@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { pool } from '../db';
+import { auditFromReq } from '../services/auditLog';
 import { requireAuth, AuthRequest, requireRole } from '../middleware/authMiddleware';
 
 const router = Router();
@@ -47,92 +48,105 @@ router.get('/reason-codes', requireAuth, (_req, res) => {
 
 // ---------------------------------------------------------------------------
 // POST /api/feedback/predictions
-// Called after a calculation run. Upserts one row per centre for that delivery
-// date. Deliberately touches ONLY the app columns — a re-run must never wipe a
-// plant-team entry or an outcome already recorded against that day.
-//
-// app_expected_arrival is the forecast that actually gets scored: the cane the
-// app expects to receive against its own recommendation. The client sends it
-// rather than letting this route derive it, because in late-season wind-down
-// mode the recommendation no longer equals requirement / maturity, so the
-// identity app_indent * ml_maturity == requirement stops holding.
-//
-// Body: { deliveryDate: 'YYYY-MM-DD', runId?: number, rows: [...] }
-// ---------------------------------------------------------------------------
+// Publish the forecast from a persisted run. Viewing or replaying it has no side effect.
 router.post('/predictions', requireAuth, requireRole('auditor'), async (req: AuthRequest, res) => {
+  const user = req.user!;
+  const runId = Number(req.body.runId);
+  if (!Number.isSafeInteger(runId) || runId <= 0) {
+    return res.status(400).json({ ok: false, error: 'A saved calculation is required.' });
+  }
   try {
-    const user = req.user!;
-    const { deliveryDate, runId, rows } = req.body;
-    // Which arrival-rate method produced these numbers, so the scorecard can
-    // keep the earlier method's record apart from the improved one's.
-    const method = req.body.method === 'nowcast' ? 'nowcast' : 'model';
-
-    if (!isIsoDate(deliveryDate)) {
-      return res.status(400).json({ ok: false, error: 'deliveryDate must be YYYY-MM-DD' });
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.query('SELECT id FROM organizations WHERE id=? FOR UPDATE', [user.orgId]);
+      const [[run]]: any = await connection.query(
+        `SELECT inputs_json, results_json, decision_snapshot IS NOT NULL AS archived
+           FROM calculation_runs WHERE id=? AND org_id=? FOR UPDATE`,
+        [runId, user.orgId],
+      );
+      if (!run || !run.archived) {
+        return res.status(404).json({ ok: false, error: 'Saved calculation and its archived inputs are required.' });
+      }
+      const inputs = JSON.parse(run.inputs_json);
+      const results = JSON.parse(run.results_json);
+      const lag = Number(inputs.deliveryLagDays ?? 3);
+      const decisionDay = new Date(inputs.currentDate);
+      if (inputs.isScenario || !Number.isInteger(lag) || lag < 0 || lag > 14 || !Number.isFinite(decisionDay.getTime())) {
+        return res.status(400).json({ ok: false, error: 'Only a dated operating run can be published.' });
+      }
+      const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+      if (decisionDay.toISOString().slice(0, 10) !== today) {
+        return res.status(400).json({ ok: false, error: 'Only the current decision day can be published as an issued forecast.' });
+      }
+      decisionDay.setUTCDate(decisionDay.getUTCDate() + lag);
+      const deliveryDate = decisionDay.toISOString().slice(0, 10);
+      const [existing]: any = await connection.query(
+        'SELECT DISTINCT run_id FROM indent_ledger WHERE org_id=? AND delivery_date=? AND app_indent IS NOT NULL',
+        [user.orgId, deliveryDate],
+      );
+      if (existing.length) {
+        if (existing.length === 1 && Number(existing[0].run_id) === runId) {
+          return res.json({ ok: true, deliveryDate });
+        }
+        return res.status(409).json({ ok: false, error: 'A forecast is already published for this delivery date.' });
+      }
+      const rows = results.tableData;
+      if (!Array.isArray(rows) || !rows.length || rows.length > 500) {
+        return res.status(400).json({ ok: false, error: 'The saved calculation has no valid centre rows.' });
+      }
+      const codes = new Set<string>();
+      const values = rows.map((row: any) => {
+        const centre = String(row.centreId ?? '').trim();
+        const indent = num(row.indentToRaise);
+        const rate = num(row.mlMaturity);
+        const requirement = num(row.mlAdjusted ?? row.adjusted);
+        if (!centre || centre.length > 32 || codes.has(centre) || indent === null || indent < 0 || requirement === null) return null;
+        codes.add(centre);
+        return [user.orgId, deliveryDate, centre, String(row.centreName ?? '').slice(0, 255), row.isGate ? 1 : 0,
+          indent, indent === 0 ? 0 : rate !== null && rate > 0 ? indent * rate : null,
+          num(row.dWeightIndent), Math.max(0, requirement), num(row.forecastT3), num(row.d1Weight),
+          rate, num(row.weekOfSeason), runId, results.maturityMethod === 'nowcast' ? 'nowcast' : 'model'];
+      });
+      if (values.some(v => v === null)) {
+        return res.status(400).json({ ok: false, error: 'The saved calculation has invalid or duplicate centres.' });
+      }
+      const [[settings]]: any = await connection.query(
+        'SELECT max_daily_indent, max_gate_indent, max_centre_indent, max_yard_stock FROM org_settings WHERE org_id=?',
+        [user.orgId],
+      );
+      const gate = rows.filter((r: any) => r.isGate).reduce((sum: number, r: any) => sum + Number(r.indentToRaise), 0);
+      const centre = rows.filter((r: any) => !r.isGate).reduce((sum: number, r: any) => sum + Number(r.indentToRaise), 0);
+      const yard = Number(inputs.availableStockGate) + Number(inputs.availableStockCentre) + Number(results.totalForecastT3)
+        + rows.reduce((sum: number, r: any) => sum + Number(r.indentToRaise) * (num(r.mlMaturity) ?? 0), 0)
+        - Number(results.effectiveRequirement);
+      const checks = [[gate + centre, settings?.max_daily_indent], [gate, settings?.max_gate_indent],
+        [centre, settings?.max_centre_indent], [yard, settings?.max_yard_stock]];
+      if (checks.some(([actual, limit]) => Number(limit) > 0 && (!Number.isFinite(actual) || actual > Number(limit)))) {
+        return res.status(409).json({ ok: false, error: 'This forecast exceeds a current operating limit. Recalculate with the approved settings.' });
+      }
+      await connection.query(
+        `INSERT INTO indent_ledger
+           (org_id, delivery_date, centre_id, centre_name, is_gate, app_indent, app_expected_arrival,
+            excel_indent, requirement, forecast_t3, d1_weight, ml_maturity, week_of_season, run_id, method)
+         VALUES ?
+         ON DUPLICATE KEY UPDATE centre_name=VALUES(centre_name), is_gate=VALUES(is_gate),
+            app_indent=VALUES(app_indent), app_expected_arrival=VALUES(app_expected_arrival),
+            excel_indent=VALUES(excel_indent), requirement=VALUES(requirement), forecast_t3=VALUES(forecast_t3),
+            d1_weight=VALUES(d1_weight), ml_maturity=VALUES(ml_maturity), week_of_season=VALUES(week_of_season),
+            run_id=VALUES(run_id), method=VALUES(method)`,
+        [values],
+      );
+      await connection.commit();
+      void auditFromReq(req, 'forecast_published', { entity: 'calculation', entityId: runId, detail: { deliveryDate } });
+      return res.json({ ok: true, deliveryDate });
+    } finally {
+      await connection.rollback().catch(() => {});
+      connection.release();
     }
-    if (!Array.isArray(rows) || rows.length === 0) {
-      return res.status(400).json({ ok: false, error: 'rows must be a non-empty array' });
-    }
-    if (rows.length > 500) {
-      return res.status(400).json({ ok: false, error: 'too many rows (max 500)' });
-    }
-
-    const values = rows.map((r: any) => {
-      const appIndent = num(r.appIndent);
-      const maturity = num(r.mlMaturity);
-      // Fall back to the identity only when the client did not send a forecast,
-      // so an older client still populates the column that gets scored.
-      const expected = num(r.appExpectedArrival)
-        ?? (appIndent !== null && maturity !== null ? appIndent * maturity : null);
-      return [
-        user.orgId,
-        deliveryDate,
-        String(r.centreId ?? '').slice(0, 32),
-        r.centreName ? String(r.centreName).slice(0, 255) : null,
-        r.isGate ? 1 : 0,
-        appIndent,
-        expected,
-        num(r.excelIndent),
-        num(r.requirement),
-        num(r.forecastT3),
-        num(r.d1Weight),
-        maturity,
-        num(r.weekOfSeason),
-        num(runId),
-        method,
-      ];
-    });
-
-    if (values.some((v) => !v[2])) {
-      return res.status(400).json({ ok: false, error: 'every row needs a centreId' });
-    }
-
-    await pool.query(
-      `INSERT INTO indent_ledger
-         (org_id, delivery_date, centre_id, centre_name, is_gate,
-          app_indent, app_expected_arrival, excel_indent, requirement, forecast_t3,
-          d1_weight, ml_maturity, week_of_season, run_id, method)
-       VALUES ?
-       ON DUPLICATE KEY UPDATE
-         centre_name          = VALUES(centre_name),
-         is_gate              = VALUES(is_gate),
-         app_indent           = VALUES(app_indent),
-         app_expected_arrival = VALUES(app_expected_arrival),
-         excel_indent         = VALUES(excel_indent),
-         requirement          = VALUES(requirement),
-         forecast_t3          = VALUES(forecast_t3),
-         d1_weight            = VALUES(d1_weight),
-         ml_maturity          = VALUES(ml_maturity),
-         week_of_season       = VALUES(week_of_season),
-         run_id               = VALUES(run_id),
-         method               = VALUES(method)`,
-      [values]
-    );
-
-    res.json({ ok: true, saved: values.length, deliveryDate });
   } catch (err) {
     console.error('POST /api/feedback/predictions:', err);
-    res.status(500).json({ ok: false, error: 'Failed to save predictions' });
+    return res.status(500).json({ ok: false, error: 'Failed to publish forecast.' });
   }
 });
 
@@ -251,32 +265,39 @@ router.post('/outcomes', requireAuth, requireRole('auditor'), async (req: AuthRe
     }
 
     const src = source === 'manual' ? 'manual' : 'import';
+    const updates: { centreId: string; indent: number | null; arrival: number | null }[] = rows.map((r: any) => ({
+      centreId: String(r.centreId ?? '').trim(),
+      indent: num(r.actualIndent),
+      arrival: num(r.actualArrival),
+    }));
+    if (new Set(updates.map(r => r.centreId)).size !== updates.length || updates.some(
+      r => !r.centreId || r.centreId.length > 32 || (r.indent ?? 0) < 0 || (r.arrival ?? 0) < 0,
+    )) return res.status(400).json({ ok: false, error: 'Outcome rows contain invalid or duplicate centres.' });
+
     let updated = 0;
-
-    for (const r of rows) {
-      const centreId = String(r.centreId ?? '').slice(0, 32);
-      if (!centreId) continue;
-
-      const actualIndent = num(r.actualIndent);
-      const actualArrival = num(r.actualArrival);
-      if (actualIndent === null && actualArrival === null) continue;
-
-      const [result]: any = await pool.query(
-        `UPDATE indent_ledger
-            SET actual_indent  = CASE WHEN ? IS NULL THEN actual_indent
-                                     ELSE GREATEST(COALESCE(actual_indent, 0), ?) END,
-                actual_arrival = COALESCE(?, actual_arrival),
-                outcome_source = ?
-          WHERE org_id = ? AND delivery_date = ? AND centre_id = ?`,
-        // The plant team's order is kept at the highest figure ever seen for
-        // that centre and day. The indent export lists slips that are still
-        // valid, so once a day has passed its total falls as unused slips are
-        // cancelled: 16 November read 135,126 on the 19th and 102,780 on the
-        // 26th. Taking each new file's figure scored the plant team against
-        // an order that had shrunk to roughly what arrived.
-        [actualIndent, actualIndent, actualArrival, src, user.orgId, deliveryDate, centreId]
-      );
-      updated += result.affectedRows;
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      for (const { centreId, indent, arrival } of updates) {
+        if (indent === null && arrival === null) continue;
+        const [result]: any = await connection.query(
+          `UPDATE indent_ledger
+              SET actual_indent = CASE WHEN ? IS NULL THEN actual_indent
+                                       WHEN ? THEN ?
+                                       ELSE GREATEST(COALESCE(actual_indent, 0), ?) END,
+                  actual_arrival = COALESCE(?, actual_arrival),
+                  outcome_source = ?
+            WHERE org_id=? AND delivery_date=? AND centre_id=?
+              AND (? OR outcome_source IS NULL OR outcome_source <> 'manual')`,
+          [indent, src === 'manual' || req.body.decidedIndent === true, indent, indent,
+            arrival, src, user.orgId, deliveryDate, centreId, src === 'manual'],
+        );
+        updated += result.affectedRows;
+      }
+      await connection.commit();
+    } finally {
+      await connection.rollback().catch(() => {});
+      connection.release();
     }
 
     res.json({ ok: true, updated, deliveryDate });
@@ -339,23 +360,28 @@ router.get('/ledger', requireAuth, async (req: AuthRequest, res) => {
  *   indent the app expected to arrive; for re-run rows it follows from
  *   indent = requirement / rate.
  */
-async function scorecardSource(orgId: number, view: 'improved' | 'asran') {
+type ScorecardView = 'improved' | 'asran' | 'replay';
+const scorecardView = (value: unknown): ScorecardView =>
+  value === 'improved' || value === 'replay' ? value : 'asran';
+
+async function scorecardSource(orgId: number, view: ScorecardView) {
   const [[cut]]: any = await pool.query(
-    `SELECT DATE_FORMAT(DATE_SUB(COALESCE(
-              (SELECT MAX(STR_TO_DATE(TRIM(jt.pd), '%d/%m/%Y'))
-                 FROM org_data_files f,
-                      JSON_TABLE(CAST(f.data_json AS JSON), '$[*]'
-                        COLUMNS (pd VARCHAR(32) PATH '$."Purchase Date"')) jt
-                WHERE f.org_id = ? AND f.data_type = 'PURCHASE'),
-              (SELECT MAX(l2.delivery_date) FROM indent_ledger l2
-                WHERE l2.org_id = ? AND l2.actual_arrival > 0)
-            ), INTERVAL 3 DAY), '%Y-%m-%d') AS cutoff`,
-    [orgId, orgId]
+    `SELECT DATE_FORMAT(DATE_SUB(MAX(receipt_day), INTERVAL 3 DAY), '%Y-%m-%d') AS cutoff
+       FROM (SELECT CASE
+              WHEN TRIM(jt.pd) REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN STR_TO_DATE(LEFT(TRIM(jt.pd),10),'%Y-%m-%d')
+              WHEN TRIM(jt.pd) LIKE '%/%' THEN STR_TO_DATE(TRIM(jt.pd),'%d/%m/%Y')
+              WHEN TRIM(jt.pd) REGEXP '^[0-9]{1,2}-[A-Za-z]' THEN STR_TO_DATE(TRIM(jt.pd),'%d-%b-%Y')
+              ELSE STR_TO_DATE(REPLACE(TRIM(jt.pd),'.','-'),'%d-%m-%Y') END AS receipt_day
+               FROM org_data_files f,
+                    JSON_TABLE(f.data_json,'$[*]' COLUMNS (pd VARCHAR(32) PATH '$."Purchase Date"')) jt
+              WHERE f.org_id=? AND f.data_type='PURCHASE') AS valid_days
+      WHERE receipt_day < DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 330 MINUTE))`,
+    [orgId]
   );
-  // No purchase data and no arrivals at all: nothing is settled.
   const cutoffDate: string = cut?.cutoff ?? '1900-01-01';
   const base = 'org_id, delivery_date, centre_id, centre_name, is_gate, requirement, app_indent, actual_indent, actual_arrival';
-  const source = view === 'improved'
+  const replay = { sql: `(SELECT ${base}, requirement / NULLIF(app_indent, 0) AS ml_maturity FROM rerun_ledger WHERE org_id=? AND method='nowcast') AS src`, params: [orgId] };
+  const source = view === 'replay' ? replay : view === 'improved'
     ? {
         sql: `(SELECT ${base}, ml_maturity FROM indent_ledger WHERE org_id = ? AND method = 'nowcast'
                 UNION ALL
@@ -411,7 +437,7 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
     // 'asran'    what the app actually said each morning, whatever the method.
     // 'improved' the method live since 8 Dec 2026: live runs made with it, and
     //            for days before it went live its re-run from rerun_ledger.
-    const view = req.query.view === 'improved' ? 'improved' : 'asran';
+    const view = scorecardView(req.query.view);
 
     if (!isIsoDate(from) || !isIsoDate(to)) {
       return res.status(400).json({ ok: false, error: 'from and to must be YYYY-MM-DD' });
@@ -462,13 +488,23 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
 
     // ── Day totals: the unit the verdict rests on ──
     const [byDayRaw]: any = await pool.query(
-      `SELECT delivery_date, ${sums} ${scope} GROUP BY delivery_date ORDER BY delivery_date DESC`,
+      `SELECT DATE_FORMAT(delivery_date, '%Y-%m-%d') AS delivery_date, ${sums} ${scope}
+        GROUP BY delivery_date ORDER BY delivery_date DESC`,
       [...source.params, user.orgId, from, to, cutoffDate]
     );
 
+    const [fullDays]: any = await pool.query(
+      `SELECT DATE_FORMAT(delivery_date, '%Y-%m-%d') AS day, SUM(requirement) AS required
+         FROM ${source.sql}
+        WHERE org_id=? AND delivery_date BETWEEN ? AND ? AND delivery_date <= ?
+          AND requirement > 0 AND app_indent IS NOT NULL
+        GROUP BY delivery_date`,
+      [...source.params, user.orgId, from, to, cutoffDate],
+    );
+    const fullRequirement = new Map<string, number>(fullDays.map((r: any) => [r.day, Number(r.required)]));
     const n = (v: any): number => (v === null || v === undefined ? 0 : Number(v));
 
-    const byDay = byDayRaw.map((d: any) => {
+    const byDay = byDayRaw.filter((d: any) => Math.abs(n(d.requirement) - (fullRequirement.get(d.delivery_date) ?? -1)) < 0.01).map((d: any) => {
       const requirement = n(d.requirement);
       const arrived = n(d.arrived);
       const appArrivedV = n(d.app_arrived);
@@ -586,7 +622,8 @@ router.get('/scorecard', requireAuth, async (req: AuthRequest, res) => {
       [user.orgId, from, to, user.orgId, from, to],
     );
 
-    res.json({ ok: true, view, overall: totals, byDay, byCentre, forecastByDay, coverage: coverage[0] });
+    res.json({ ok: true, view, overall: totals, byDay, byCentre, forecastByDay, coverage: { ...coverage[0], closed_days: fullDays.length,
+      unscored_closed_days: fullDays.length - byDay.length } });
   } catch (err) {
     console.error('GET /api/feedback/scorecard:', err);
     res.status(500).json({ ok: false, error: 'Failed to build scorecard' });
@@ -602,7 +639,7 @@ router.get('/scorecard/rows', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
     const { from, to } = req.query;
-    const view = req.query.view === 'improved' ? 'improved' : 'asran';
+    const view = scorecardView(req.query.view);
     if (!isIsoDate(from) || !isIsoDate(to)) {
       return res.status(400).json({ ok: false, error: 'from and to must be YYYY-MM-DD' });
     }

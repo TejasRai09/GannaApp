@@ -1,19 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback } from 'react';
 import type { CalculationResults } from '../types';
 import { ClipboardList, Download, Sparkles } from 'lucide-react';
 import { exportToCsv } from '../services/exportService';
-import { useAuth } from '../context/AuthContext';
-import { can } from '../services/permissions';
-import { addDays } from '../services/dateUtils';
-import { savePredictions } from '../services/feedbackService';
 
 interface IndentTableProps {
     results: CalculationResults;
     calculationName: string;
-    /** The run date and the lead time used to derive the feedback ledger's delivery date. */
-    currentDate?: Date;
-    deliveryLagDays?: number;
-    isScenario?: boolean;
 }
 
 const PHASE_STYLES: Record<string, { bg: string; text: string; label: string }> = {
@@ -28,48 +20,14 @@ const STATUS_BADGE: Record<string, { dot: string; label: string }> = {
     below:  { dot: 'bg-red-500',   label: 'Below band range' },
 };
 
-export const IndentTable: React.FC<IndentTableProps> = ({ results, calculationName, currentDate, deliveryLagDays = 3, isScenario }) => {
+export const IndentTable: React.FC<IndentTableProps> = ({ results, calculationName }) => {
     const { tableData, overallBandLo, overallBandMid, overallBandHigh } = results;
-    const { token, currentUser } = useAuth();
 
     const totalIndentToRaise = tableData.reduce((sum, row) => sum + row.indentToRaise, 0);
     const totalExcelIndent   = tableData.reduce((sum, row) => sum + row.dWeightIndent, 0);
     const totalBonding       = tableData.reduce((sum, row) => sum + row.bonding, 0);
 
-    // ── Recording, for the next-day comparison ───────────────────────────
-    // The app's requirement and recommendation are saved the moment a run is
-    // shown. Nothing is typed in here: what the plant team actually indented
-    // and what actually arrived both come from the next day's uploaded files,
-    // which is what makes the comparison free.
     const isWindDown = results.windDownTarget !== undefined;
-    const deliveryDate = currentDate ? addDays(currentDate, deliveryLagDays) : null;
-    const recordingOn = Boolean(token && deliveryDate && can.calculate(currentUser?.role) && !isWindDown && !isScenario);
-    const [recordError, setRecordError] = useState<string | null>(null);
-    // Guards against re-saving on every re-render of the same run.
-    const savedForDate = useRef<string | null>(null);
-
-    useEffect(() => {
-        if (!recordingOn || !token || !deliveryDate) return;
-        const key = deliveryDate.toDateString();
-        if (savedForDate.current === key) return;
-        savedForDate.current = key;
-
-        let cancelled = false;
-        (async () => {
-            try {
-                const isGateMap = new Map<string, boolean>(
-                    tableData.map(r => [r.centreId, r.isGate ?? false] as [string, boolean]));
-                await savePredictions(token, deliveryDate, tableData, isGateMap, undefined, results.maturityMethod ?? 'model');
-                if (!cancelled) setRecordError(null);
-            } catch (e: any) {
-                if (cancelled) return;
-                // The recommendation itself must stay usable if recording fails.
-                savedForDate.current = null;
-                setRecordError(e?.message || 'Could not reach the recording service');
-            }
-        })();
-        return () => { cancelled = true; };
-    }, [recordingOn, token, deliveryDate?.getTime(), tableData]);
 
     const hasBands       = tableData.some(r => r.bandLow !== undefined);
     const hasMl          = tableData.some(r => r.mlMaturity !== undefined);
@@ -155,27 +113,6 @@ export const IndentTable: React.FC<IndentTableProps> = ({ results, calculationNa
                     {windDownCount > 0 && (
                         <span className="text-amber-700 font-medium text-xs whitespace-nowrap">
                             🌙 Season wind-down: following your latest placements ({windDownCount} centres)
-                        </span>
-                    )}
-                </div>
-            )}
-
-            {/* Recording note. Quiet by design: there is nothing to do here. */}
-            {recordingOn && (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-3 px-4 py-2.5 rounded-lg border text-sm bg-slate-50 border-slate-200">
-                    <span className="font-semibold text-slate-700 flex items-center gap-1.5">
-                        <ClipboardList size={15} /> Saved for{' '}
-                        {deliveryDate ? deliveryDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'the delivery day'}
-                    </span>
-                    <span
-                        className="text-slate-400 text-xs cursor-help border-b border-dotted border-slate-300"
-                        title="The requirement and this recommendation are recorded against that delivery day. Once its indent and purchase files are uploaded, the Variance screen compares them. Nothing to fill in."
-                    >
-                        compared automatically once the files arrive
-                    </span>
-                    {recordError && (
-                        <span className="text-amber-700 font-medium text-xs">
-                            Not recorded: {recordError}. The recommendation above is unaffected.
                         </span>
                     )}
                 </div>

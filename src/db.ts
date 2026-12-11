@@ -17,7 +17,8 @@ export const pool = mysql.createPool({
 
 // Test the connection (for debugging)
 pool.getConnection()
-  .then(() => {
+  .then(connection => {
+    connection.release();
     console.log('Database connected successfully!');
   })
   .catch(err => {

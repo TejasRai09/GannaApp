@@ -1,3 +1,5 @@
+import { gunzipSync } from 'node:zlib';
+import { parseBusinessDay } from '../domain/operatingData';
 import { Router } from 'express';
 import { pool } from '../db';
 import { requireAuth, AuthRequest, requireRole } from '../middleware/authMiddleware';
@@ -14,19 +16,29 @@ router.post('/', requireAuth, requireRole('auditor'), async (req: AuthRequest, r
     const user = req.user!;
     const { name, inputs, results, decisionSnapshot } = req.body;
 
-    if (!name || !inputs || !results) {
-      return res.status(400).json({ ok: false, error: 'Missing name, inputs or results' });
+    if (typeof name !== 'string' || !name.trim() || name.length > 255 || !parseBusinessDay(inputs?.currentDate)) {
+      return res.status(400).json({ ok: false, error: 'A named calculation with a valid decision date is required.' });
     }
     const snapshot = typeof decisionSnapshot === 'string' ? Buffer.from(decisionSnapshot, 'base64') : null;
-    if (decisionSnapshot !== undefined && (!snapshot || snapshot.length < 18 || snapshot[0] !== 0x1f || snapshot[1] !== 0x8b)) {
-      return res.status(400).json({ ok: false, error: 'Decision inputs must be a gzip archive' });
+    try {
+      if (!snapshot) throw new Error('Missing archive');
+      const archive = JSON.parse(gunzipSync(snapshot, { maxOutputLength: 45 * 1024 * 1024 }).toString('utf8'));
+      if (archive.policy !== 'decision-cutoff-v1' || parseBusinessDay(archive.inputs?.currentDate) !== parseBusinessDay(inputs.currentDate)
+          || !Array.isArray(archive.inputs?.bondingData) || !Array.isArray(archive.inputs?.indentData) || !Array.isArray(archive.inputs?.purchaseData)) {
+        throw new Error('Invalid archive');
+      }
+    } catch {
+      return res.status(400).json({ ok: false, error: 'A valid archive of the inputs for this decision is required.' });
     }
 
-    // Computed here, once, because the history list cannot afford to carry
-    // results_json and so cannot sum tableData itself.
-    const table = Array.isArray((results as any)?.tableData) ? (results as any).tableData : [];
-    const totalIndent = table.reduce(
-      (sum: number, r: any) => sum + (Number(r?.indentToRaise) || 0), 0);
+    const table = results?.tableData;
+    if (!Array.isArray(table) || !table.length || table.length > 500 || table.some(
+      (r: any) => !r?.centreId || typeof r.indentToRaise !== 'number' || !Number.isFinite(r.indentToRaise)
+          || r.indentToRaise < 0 || r.indentToRaise > 10_000_000,
+    ) || new Set(table.map((r: any) => String(r.centreId))).size !== table.length) {
+      return res.status(400).json({ ok: false, error: 'The decision contains invalid or duplicate centre recommendations.' });
+    }
+    const totalIndent = table.reduce((sum: number, r: any) => sum + r.indentToRaise, 0);
 
     const [result]: any = await pool.query(
       `INSERT INTO calculation_runs
@@ -74,12 +86,14 @@ router.delete('/:id', requireAuth, requireRole('auditor'), async (req: AuthReque
     }
 
     const [delResult]: any = await pool.query(
-      `DELETE FROM calculation_runs WHERE id = ?`,
-      [id]
+      `DELETE FROM calculation_runs WHERE id=? AND org_id=? AND NOT EXISTS (
+         SELECT 1 FROM indent_ledger WHERE org_id=? AND run_id=? AND app_indent IS NOT NULL
+       )`,
+      [id, user.orgId, user.orgId, id]
     );
 
     if (!delResult || delResult.affectedRows === 0) {
-      return res.status(404).json({ ok: false, error: 'Calculation not found' });
+      return res.status(409).json({ ok: false, error: 'Published calculations are kept in the audit history.' });
     }
 
     res.json({ ok: true, id });

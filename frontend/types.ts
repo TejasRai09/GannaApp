@@ -158,6 +158,7 @@ export interface CalculationInputs {
      *  'model'   the earlier regression on finished orders (slip data).
      * Defaults to 'model'.
      */
+    operatingLimits?: { maxDailyIndent?: number; maxGateIndent?: number; maxCentreIndent?: number; maxYardStock?: number };
     maturityMethod?: 'model' | 'nowcast';
 }
 

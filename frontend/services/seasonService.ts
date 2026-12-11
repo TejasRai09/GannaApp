@@ -48,6 +48,11 @@ export interface OrgSettings {
   phasePresurgeMaxWeek: number;
   gateMatchPattern: string;
 
+  maxDailyIndent: number;
+  maxGateIndent: number;
+  maxCentreIndent: number;
+  maxYardStock: number;
+
   updatedAt?: string | null;
 }
 

@@ -24,6 +24,7 @@ interface DashboardProps {
     yardBalanceData: StoredData<YardBalanceRow> | null;
     calculationHistory: CalculationRun[];
     infoMessage: string | null;
+    errorMessage?: string | null;
     orgSeasonStartDate?: string | null;
     deliveryLagDays?: number;
     seasonalCrushingCapacity: number;
@@ -96,6 +97,9 @@ export const DashboardPage: React.FC<DashboardProps> = (props) => {
             <Header pageTitle="Dashboard" onNavigate={onNavigate} onLogout={onLogout} dashboard />
 
             <main className="dashboard-frame dashboard-main flex-grow space-y-5">
+                {props.errorMessage && !isDataModalOpen && (
+                    <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">{props.errorMessage}</div>
+                )}
                 {infoMessage && (
                     <div className="flex items-center gap-2 px-4 py-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-sm" role="status">
                         <Info size={16} aria-hidden="true" />
@@ -124,6 +128,7 @@ export const DashboardPage: React.FC<DashboardProps> = (props) => {
             {canManageData && (
                 <>
                     <DataManagerModal
+                        error={props.errorMessage}
                         isOpen={isDataModalOpen}
                         onClose={() => setIsDataModalOpen(false)}
                         bondingData={bondingData}

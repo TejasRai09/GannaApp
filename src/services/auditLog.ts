@@ -23,6 +23,7 @@ export type AuditAction =
   | 'data_uploaded'
   | 'data_cleared'
   | 'forecast_entered'
+  | 'forecast_published'
   | 'export';
 
 interface Entry {
