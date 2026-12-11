@@ -56,7 +56,7 @@ export const ResultsDisplay: React.FC<{ results: CalculationResults }> = ({ resu
                             value={`${(overrunPercentage * 100).toFixed(2)}%`}
                             icon={<Percent className="text-orange-800"/>}
                             color="bg-orange-100"
-                            tooltip="Season to date: how much cane arrived compared with everything ordered. Negative means farmers delivered less than we indented (the usual case); positive means they delivered more. Used by the Excel Model column; the ML column uses a smarter per-centre prediction instead."
+                            tooltip="Season to date: how much cane arrived compared with everything ordered. Negative means farmers delivered less than we indented (the usual case); positive means they delivered more. Used by the Excel Model column; the Model Recommended column uses a smarter per-centre prediction instead."
                         />
                         <StatCard
                             title="Effective Req (T+3)"

@@ -89,7 +89,7 @@ const toFigures = (r: ScorecardRow): CentreFigures => {
     };
 };
 const verdict = (plantErr: number, appErr: number) =>
-    Math.abs(appErr) < Math.abs(plantErr) ? 'ML Predicted' : Math.abs(plantErr) < Math.abs(appErr) ? 'Plant Indent' : 'Level';
+    Math.abs(appErr) < Math.abs(plantErr) ? 'Model Predicted' : Math.abs(plantErr) < Math.abs(appErr) ? 'Plant Indent' : 'Level';
 
 const CENTRE_COLS: XlsxColumn[] = [
     { header: 'Delivery Date', kind: 'text', width: 13 },
@@ -102,10 +102,10 @@ const CENTRE_COLS: XlsxColumn[] = [
     { header: 'Plant Indent Error % (4) = (3) ÷ (1)', kind: 'pct', width: 16 },
     { header: 'Plant Indent (a)', kind: 'int' },
     { header: 'Arrival Rate (b) = (2) ÷ (a)', kind: 'pct', width: 14 },
-    { header: 'ML Predicted Indent (c)', kind: 'int' },
-    { header: 'ML Arrival (5) = (c) × (b)', kind: 'int', width: 20 },
-    { header: 'ML Error (6) = (5) − (1)', kind: 'int' },
-    { header: 'ML Error % (7) = (6) ÷ (1)', kind: 'pct' },
+    { header: 'Model Predicted Indent (c)', kind: 'int' },
+    { header: 'Model Arrival (5) = (c) × (b)', kind: 'int', width: 20 },
+    { header: 'Model Error (6) = (5) − (1)', kind: 'int' },
+    { header: 'Model Error % (7) = (6) ÷ (1)', kind: 'pct' },
     { header: 'Predominant', kind: 'text', width: 12 },
 ];
 const centreSheetRow = (f: CentreFigures) => {
@@ -113,7 +113,7 @@ const centreSheetRow = (f: CentreFigures) => {
     return [f.date, f.code, f.name, f.isGate ? 'Gate' : 'Centre', f.required, f.receipt, pErr, ratio(pErr, f.required),
         f.plantIndent, ratio(f.receipt, f.plantIndent), f.appIndent, f.appArrived, aErr, ratio(aErr, f.required), verdict(pErr, aErr)];
 };
-const predominant = (w: 'app' | 'plant' | 'tie') => (w === 'app' ? 'ML Predicted' : w === 'plant' ? 'Plant Indent' : 'Level');
+const predominant = (w: 'app' | 'plant' | 'tie') => (w === 'app' ? 'Model Predicted' : w === 'plant' ? 'Plant Indent' : 'Level');
 
 const Pct: React.FC<{ v: number | null; bold?: boolean }> = ({ v, bold }) => {
     if (v === null) return <span className="text-slate-300">—</span>;
@@ -205,9 +205,9 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                 { header: 'Actual Receipt (2)', kind: 'int' },
                 { header: 'Plant Indent Error (3) = (2) − (1)', kind: 'int', width: 16 },
                 { header: 'Plant Indent Error % (4) = (3) ÷ (1)', kind: 'pct', width: 16 },
-                { header: 'ML Arrival (5)', kind: 'int', width: 18 },
-                { header: 'ML Error (6) = (5) − (1)', kind: 'int' },
-                { header: 'ML Error % (7) = (6) ÷ (1)', kind: 'pct' },
+                { header: 'Model Arrival (5)', kind: 'int', width: 18 },
+                { header: 'Model Error (6) = (5) − (1)', kind: 'int' },
+                { header: 'Model Error % (7) = (6) ÷ (1)', kind: 'pct' },
                 { header: 'Predominant', kind: 'text', width: 12 },
             ];
             const dayRows = score.byDay.map(d => [
@@ -220,7 +220,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                 { name: 'About', columns: [{ header: 'Item', kind: 'text', width: 22 }, { header: 'Value', kind: 'text', width: 90 }], rows: [
                     ['Method', 'The method live since 8 Dec 2026; earlier days are a re-run on the files as they stood each morning'],
                     ['Period', `${iso(from)} to ${iso(to)}; only delivery days whose cane has finished arriving`],
-                    ['ML Arrival', "The ML predicted indent times the share of the plant indent that actually arrived"],
+                    ['Model Arrival', "The Model Predicted Indent times the share of the plant indent that actually arrived"],
                 ] },
             ]);
         } catch (e: any) {
@@ -250,8 +250,8 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
         const gap = appAcc - plantAcc;
         if (Math.abs(gap) < 1) return { tone: 'slate', text: 'Level so far — neither is consistently closer.' };
         return gap > 0
-            ? { tone: 'indigo', text: `Had the plant indented the ML predicted figure, ${gap.toFixed(1)} points more of the requirement would have arrived.` }
-            : { tone: 'emerald', text: `The plant indent brought ${Math.abs(gap).toFixed(1)} points more of the requirement than the ML predicted indent would have.` };
+            ? { tone: 'indigo', text: `Had the plant indented the Model Predicted figure, ${gap.toFixed(1)} points more of the requirement would have arrived.` }
+            : { tone: 'emerald', text: `The plant indent brought ${Math.abs(gap).toFixed(1)} points more of the requirement than the Model Predicted Indent would have.` };
     })();
 
     return (
@@ -265,7 +265,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                             <BarChart3 size={22} /> Variance &amp; Scorecard
                             <span
                                 className="text-slate-300 hover:text-slate-500 cursor-help"
-                                title="Both orders are measured against the requirement. The ML predicted indent is scored at the delivery rate actually observed that day, so conditions affect both sides equally and only the ordering decision is left. Days before 8 Dec 2026 are a re-run of the current method on the files as they stood each morning."
+                                title="Both orders are measured against the requirement. The Model Predicted Indent is scored at the delivery rate actually observed that day, so conditions affect both sides equally and only the ordering decision is left. Days before 8 Dec 2026 are a re-run of the current method on the files as they stood each morning."
                             >
                                 <Target size={15} />
                             </span>
@@ -332,7 +332,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                             <div className="text-xs text-slate-400 mt-0.5">{o?.plantWins ?? 0} day{(o?.plantWins ?? 0) === 1 ? '' : 's'} closer</div>
                         </div>
                         <div className="p-4 rounded-lg bg-indigo-50 border border-indigo-200">
-                            <div className="text-xs font-semibold text-indigo-800 uppercase tracking-wide" title="Share of the requirement that would have been met had the plant indented the ML predicted figure, at each centre's arrival rate that day.">ML Predicted accuracy</div>
+                            <div className="text-xs font-semibold text-indigo-800 uppercase tracking-wide" title="Share of the requirement that would have been met had the plant indented the Model Predicted figure, at each centre's arrival rate that day.">Model Predicted accuracy</div>
                             <div className="text-3xl font-bold mt-1"><Pct v={appAcc} bold /></div>
                             <div className="text-xs text-slate-500 mt-1"><Direction pct={appBias} /></div>
                             <div className="text-xs text-slate-400 mt-0.5">{o?.appWins ?? 0} day{(o?.appWins ?? 0) === 1 ? '' : 's'} closer</div>
@@ -394,9 +394,9 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                         <ColHead name="Actual Receipt" formula="(2)" title="Cane that actually arrived against the plant indent" />
                                         <ColHead name="Plant Indent Error" formula="(3) = (2) − (1)" className="bg-emerald-50" />
                                         <ColHead name="Plant Indent Error %" formula="(4) = (3) ÷ (1)" className="bg-emerald-50" />
-                                        <ColHead name="ML Arrival" formula="(5)" title="Cane the ML predicted indent would have brought had the plant indented it, at each centre's arrival rate that day" />
-                                        <ColHead name="ML Error" formula="(6) = (5) − (1)" className="bg-indigo-50" />
-                                        <ColHead name="ML Error %" formula="(7) = (6) ÷ (1)" className="bg-indigo-50" />
+                                        <ColHead name="Model Arrival" formula="(5)" title="Cane the Model Predicted Indent would have brought had the plant indented it, at each centre's arrival rate that day" />
+                                        <ColHead name="Model Error" formula="(6) = (5) − (1)" className="bg-indigo-50" />
+                                        <ColHead name="Model Error %" formula="(7) = (6) ÷ (1)" className="bg-indigo-50" />
                                         <th className="px-3 py-2 text-right font-semibold align-bottom">Predominant</th>
                                     </tr>
                                 </thead>
@@ -413,7 +413,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                                 <td className={`px-3 py-2.5 text-right font-semibold bg-indigo-50/50 ${missTone(d.appMiss)}`}>{fmtSigned(d.appMiss)}</td>
                                                 <td className={`px-3 py-2.5 text-right bg-indigo-50/50 ${missTone(d.appMiss)}`}>{fmtPctSigned(ratio(d.appMiss, d.requirement))}</td>
                                                 <td className="px-3 py-2.5 text-right text-xs">
-                                                    {d.winner === 'app' && <span className="text-indigo-700 font-semibold">ML Predicted</span>}
+                                                    {d.winner === 'app' && <span className="text-indigo-700 font-semibold">Model Predicted</span>}
                                                     {d.winner === 'plant' && <span className="text-emerald-700 font-semibold">Plant Indent</span>}
                                                     {d.winner === 'tie' && <span className="text-slate-400">Level</span>}
                                                 </td>
@@ -433,7 +433,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                             <div>
                                 <h2 className="text-lg font-bold text-slate-900 mb-1">By centre</h2>
                                 <p className="text-xs text-slate-500"
-                                   title="The per-centre requirement is the ML model's own split of the mill total, so a centre looking short may simply have been allocated differently. Useful for spotting consistent under-delivery.">
+                                   title="The per-centre requirement is the model's own split of the mill total, so a centre looking short may simply have been allocated differently. Useful for spotting consistent under-delivery.">
                                     Diagnostic only — the verdict above is built on day totals.
                                 </p>
                             </div>
@@ -465,9 +465,9 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                                         <th className="px-3 py-2 text-right font-semibold align-bottom" title="Share of the plant indent that arrived">Arrival Rate</th>
                                         <ColHead name="Plant Indent Error" formula="(3) = (2) − (1)" className="bg-emerald-50" />
                                         <ColHead name="Plant Indent Error %" formula="(4) = (3) ÷ (1)" className="bg-emerald-50" />
-                                        <ColHead name="ML Arrival" formula="(5)" />
-                                        <ColHead name="ML Error" formula="(6) = (5) − (1)" className="bg-indigo-50" />
-                                        <ColHead name="ML Error %" formula="(7) = (6) ÷ (1)" className="bg-indigo-50" />
+                                        <ColHead name="Model Arrival" formula="(5)" />
+                                        <ColHead name="Model Error" formula="(6) = (5) − (1)" className="bg-indigo-50" />
+                                        <ColHead name="Model Error %" formula="(7) = (6) ÷ (1)" className="bg-indigo-50" />
                                     </tr>
                                 </thead>
                                 <tbody>

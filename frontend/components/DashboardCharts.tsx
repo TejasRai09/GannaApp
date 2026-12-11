@@ -3,7 +3,7 @@
  *
  *   ReceivedChart   - cane received each day, against the crushing target.
  *   DifferenceChart - how far the cane from the Plant Indent, and the cane the
- *                     ML Predicted Indent would have brought, landed from
+ *                     Model Predicted Indent would have brought, landed from
  *                     Required each day, in %.
  *
  * Point at a day, tap it, or tab to the chart and use the arrow keys, to read
@@ -257,7 +257,7 @@ export interface DifferenceDay {
     required: number;
     /** Actual Receipt: cane that arrived against the Plant Indent. */
     arrived: number;
-    /** ML Arrival: cane the ML Predicted Indent would have brought. */
+    /** Model Arrival: cane the Model Predicted Indent would have brought. */
     mlArrived: number;
 }
 
@@ -301,7 +301,7 @@ export const DifferenceChart: React.FC<{
     const ad = a !== null ? days[a] : null;
     const ap = a !== null ? pts[a] : null;
     const said = ad && ap
-        ? `${dayLabel(ad.iso)}: Required ${qtl(ad.required)}. Plant Indent error ${signed(ap.plant)}. ML error ${signed(ap.ml)}.`
+        ? `${dayLabel(ad.iso)}: Required ${qtl(ad.required)}. Plant Indent error ${signed(ap.plant)}. Model error ${signed(ap.ml)}.`
         : '';
     const tickLabel = (t: number) => (t === 0 ? 'Required' : `${t > 0 ? '+' : ''}${t}%`);
 
@@ -363,7 +363,7 @@ export const DifferenceChart: React.FC<{
                     <div className="space-y-0.5">
                         <ReadRow label="Required" value={qtl(ad.required)} strong />
                         <ReadRow swatch={<LineKey color={ON_DARK.plant} />} label="Actual Receipt" value={qtl(ad.arrived)} extra={signed(ap.plant)} />
-                        <ReadRow swatch={<LineKey color={ON_DARK.ml} />} label="ML Arrival" value={qtl(ad.mlArrived)} extra={signed(ap.ml)} />
+                        <ReadRow swatch={<LineKey color={ON_DARK.ml} />} label="Model Arrival" value={qtl(ad.mlArrived)} extra={signed(ap.ml)} />
                     </div>
                 </Readout>
             )}

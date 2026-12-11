@@ -98,10 +98,10 @@ export const IndentTable: React.FC<IndentTableProps> = ({ results, calculationNa
             'Adjusted Requirement':   row.adjusted,
             'Forecast (T+3)':         row.forecastT3,
             'Excel Model Indent':     row.dWeightIndent.toFixed(2),
-            'ML Allocated Requirement': row.mlAdjusted !== undefined ? row.mlAdjusted.toFixed(2) : '',
-            'ML Predicted Maturity':  row.mlMaturity !== undefined ? row.mlMaturity.toFixed(4) : '',
-            'ML Wind-Down Mode':      row.mlCapped ? 'YES' : '',
-            'ML Recommended Indent':  row.indentToRaise.toFixed(2),
+            'Model Allocated Requirement': row.mlAdjusted !== undefined ? row.mlAdjusted.toFixed(2) : '',
+            'Model Predicted Maturity':  row.mlMaturity !== undefined ? row.mlMaturity.toFixed(4) : '',
+            'Model Wind-Down Mode':      row.mlCapped ? 'YES' : '',
+            'Model Recommended Indent':  row.indentToRaise.toFixed(2),
             'Band Low':               row.bandLow ?? '',
             'Band High':              row.bandHigh ?? '',
             'Band Status':            row.bandStatus ?? '',
@@ -184,7 +184,7 @@ export const IndentTable: React.FC<IndentTableProps> = ({ results, calculationNa
                             <th scope="col"
                                 className="px-6 py-3 text-right bg-[#eef2ff] text-[#312e81] font-bold z-20 sticky right-0 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.1)]"
                                 title="Recommended order: centre requirement (by real 14-day throughput share) ÷ predicted delivery rate. Hover a value for its breakdown.">
-                                ML Recommended
+                                Model Recommended
                             </th>
                         </tr>
                     </thead>

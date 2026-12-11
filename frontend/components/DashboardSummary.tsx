@@ -111,17 +111,31 @@ const IconChip: React.FC<{ icon: LucideIcon; tone: Tone }> = ({ icon: Icon, tone
     </span>
 );
 
+/**
+ * A label followed by its (i). When the label wraps, the (i) stays on the
+ * line with the last word instead of dropping onto a line of its own.
+ */
+const Tipped: React.FC<{ text: string; info: React.ReactNode; onDark?: boolean }> = ({ text, info, onDark }) => {
+    const cut = text.lastIndexOf(' ') + 1;
+    return <>
+        {text.slice(0, cut)}
+        <span className="whitespace-nowrap">
+            {text.slice(cut)}{' '}
+            <InfoTip title={text} onDark={onDark}>{info}</InfoTip>
+        </span>
+    </>;
+};
+
 /** A panel's heading: icon, title with its (i), a line under it, and a link on the right. */
 const PanelHead: React.FC<{
     icon: LucideIcon; tone: Tone; title: string; info?: React.ReactNode; sub?: React.ReactNode; right?: React.ReactNode;
 }> = ({ icon, tone, title, info, sub, right }) => (
     <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex flex-1 items-center gap-3 min-w-0">
             <IconChip icon={icon} tone={tone} />
-            <div className="min-w-0">
-                <h3 className="text-base font-bold text-slate-900 flex items-center gap-1.5">
-                    {title}
-                    {info && <InfoTip title={title}>{info}</InfoTip>}
+            <div className="flex-1 min-w-0">
+                <h3 className="text-base font-bold text-slate-900">
+                    {info ? <Tipped text={title} info={info} /> : title}
                 </h3>
                 {sub && <div className="text-sm text-slate-500">{sub}</div>}
             </div>
@@ -132,9 +146,8 @@ const PanelHead: React.FC<{
 
 /** A small capitalised label with its (i). */
 const Label: React.FC<{ text: string; info: React.ReactNode; onDark?: boolean }> = ({ text, info, onDark }) => (
-    <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${onDark ? 'text-blue-200' : 'text-slate-500'}`}>
-        {text}
-        <InfoTip title={text} onDark={onDark}>{info}</InfoTip>
+    <div className={`text-xs font-bold uppercase tracking-wider ${onDark ? 'text-blue-200' : 'text-slate-500'}`}>
+        <Tipped text={text} info={info} onDark={onDark} />
     </div>
 );
 
@@ -149,15 +162,19 @@ const BandStat: React.FC<{ label: string; info: React.ReactNode; value: string; 
     </div>
 );
 
-/** One accuracy figure: icon and (i) on top, then its name, number and one line. */
+/**
+ * One accuracy figure: icon and (i) on top, then its name, number and one
+ * line. Side by side, the tiles share their rows, so when one name wraps the
+ * numbers still line up.
+ */
 const Tile: React.FC<{ icon: LucideIcon; tone: Tone; label: string; info: React.ReactNode; value: string; sub?: React.ReactNode }> =
     ({ icon, tone, label, info, value, sub }) => (
-        <div className="sm:px-6 sm:first:pl-0 sm:last:pr-0">
+        <div className="sm:px-6 sm:first:pl-0 sm:last:pr-0 sm:row-span-4 sm:grid sm:grid-rows-subgrid">
             <div className="flex items-start justify-between gap-2">
                 <IconChip icon={icon} tone={tone} />
                 <InfoTip title={label}>{info}</InfoTip>
             </div>
-            <div className="mt-3 text-xs font-bold uppercase tracking-wider text-slate-500">{label}</div>
+            <div className="mt-3 self-end text-xs font-bold uppercase tracking-wider text-slate-500">{label}</div>
             <div className="mt-1 text-4xl font-bold text-slate-900">{value}</div>
             {sub && <div className="mt-1 text-sm text-slate-500">{sub}</div>}
         </div>
@@ -232,8 +249,8 @@ const INFO = {
     actualReceipt: <p>Cane that actually arrived against the Plant Indent, over the four days it takes to come in.</p>,
     mlIndent: <p>Indent the app worked out for that day.</p>,
     mlArrival: <>
-        <p>Cane that would have arrived if the plant team had indented the ML Predicted figure.</p>
-        <p>ML Predicted Indent × the share of the Plant Indent that arrived, centre by centre, that day.</p>
+        <p>Cane that would have arrived if the plant team had indented the Model Predicted figure.</p>
+        <p>Model Predicted Indent × the share of the Plant Indent that arrived, centre by centre, that day.</p>
     </>,
 };
 
@@ -251,12 +268,12 @@ const DAY_COLS: DayCol[] = [
         className: 'bg-emerald-50/70',
         headClass: 'bg-emerald-50',
     },
-    { head: 'ML Predicted Indent', info: INFO.mlIndent, cell: d => qtl(d.appOrdered) },
-    { head: 'ML Arrival', info: INFO.mlArrival, cell: d => qtl(d.appArrived) },
+    { head: 'Model Predicted Indent', info: INFO.mlIndent, cell: d => qtl(d.appOrdered) },
+    { head: 'Model Arrival', info: INFO.mlArrival, cell: d => qtl(d.appArrived) },
     {
-        head: 'ML Error %',
+        head: 'Model Error %',
         info: <>
-            <p>(ML Arrival − Required) ÷ Required.</p>
+            <p>(Model Arrival − Required) ÷ Required.</p>
             <p>Minus: less cane than required. Plus: more.</p>
         </>,
         cell: d => <span className={missTone(d.appMiss)}>{signedPct(d.appMiss, d.requirement)}</span>,
@@ -267,7 +284,7 @@ const DAY_COLS: DayCol[] = [
         head: 'Predominant',
         info: <p>Which one came closer to Required that day.</p>,
         cell: d => d.winner === 'app'
-            ? <Who color={SERIES.ml}>ML Predicted</Who>
+            ? <Who color={SERIES.ml}>Model Predicted</Who>
             : d.winner === 'plant'
                 ? <Who color={SERIES.plant}>Plant Indent</Who>
                 : <span className="text-slate-500">Level</span>,
@@ -588,8 +605,17 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                     <PanelHead
                         icon={ClipboardCheck}
                         tone="navy"
-                        title="ML Predicted Indent"
-                        sub={latest ? <>For <span className="font-semibold text-slate-700">{day(latest.forIso)}</span></> : 'Latest calculation'}
+                        title="Model Predicted Indent"
+                        sub={latest && run ? (
+                            // The link sits on this line, not beside the title,
+                            // so the title keeps the whole width of the card.
+                            <div className="flex items-center justify-between gap-3">
+                                <span>For <span className="font-semibold text-slate-700">{day(latest.forIso)}</span></span>
+                                <button onClick={() => onViewRun(run.id)} className={LINK}>
+                                    Centre-wise <ArrowRight size={15} aria-hidden="true" />
+                                </button>
+                            </div>
+                        ) : 'Latest calculation'}
                         info={latest ? <>
                             <p>The indent the app worked out for cane wanted on {day(latest.forIso)}. It is placed on {day(latest.runIso)}, {latest.lag} days before.</p>
                             <TipRows>
@@ -603,11 +629,6 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                             )}
                             <p>The plant team runs the calculation each morning; this is the newest one.</p>
                         </> : <p>The indent the app works out each morning, for cane wanted three days later.</p>}
-                        right={latest && run && (
-                            <button onClick={() => onViewRun(run.id)} className={LINK}>
-                                Centre-wise <ArrowRight size={15} aria-hidden="true" />
-                            </button>
-                        )}
                     />
 
                     <div className="mt-4 flex-1 flex flex-col">
@@ -714,11 +735,11 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                 { label: 'Required', value: o.requirement, info: INFO.required },
                                 { label: 'Plant Indent', value: o.ordered, info: INFO.plantIndent },
                                 { label: 'Actual Receipt', value: o.arrived, info: INFO.actualReceipt },
-                                { label: 'ML Predicted Indent', value: o.appOrdered, info: INFO.mlIndent },
-                                { label: 'ML Arrival', value: o.appArrived, info: INFO.mlArrival },
+                                { label: 'Model Predicted Indent', value: o.appOrdered, info: INFO.mlIndent },
+                                { label: 'Model Arrival', value: o.appArrived, info: INFO.mlArrival },
                             ];
                             return <>
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-y-6 sm:divide-x sm:divide-slate-100">
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-y-6 sm:gap-y-0 sm:divide-x sm:divide-slate-100">
                                     {plantAcc !== null && (
                                         <Tile
                                             icon={Factory}
@@ -741,17 +762,17 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                         <Tile
                                             icon={BrainCircuit}
                                             tone="ml"
-                                            label="ML Predicted accuracy"
+                                            label="Model Predicted accuracy"
                                             value={pct(appAcc)}
                                             sub={direction(biasPct(o.appBias, o.requirement))}
                                             info={<>
-                                                <p>The same measure if the plant team had indented the ML Predicted figure.</p>
+                                                <p>The same measure if the plant team had indented the Model Predicted figure.</p>
                                                 <TipRows>
                                                     <TipRow label="Required" value={qtl(o.requirement)} />
-                                                    <TipRow label="ML Arrival" value={qtl(o.appArrived)} />
+                                                    <TipRow label="Model Arrival" value={qtl(o.appArrived)} />
                                                     <TipRow label="Daily misses added up" value={qtl(o.appAbsError)} />
                                                 </TipRows>
-                                                <p>ML Arrival = ML Predicted Indent × the share of the Plant Indent that arrived, centre by centre, each day.</p>
+                                                <p>Model Arrival = Model Predicted Indent × the share of the Plant Indent that arrived, centre by centre, each day.</p>
                                                 <p>Accuracy = 100% − {qtl(o.appAbsError)} ÷ {qtl(o.requirement)} = {pct(appAcc)}.</p>
                                             </>}
                                         />
@@ -779,12 +800,12 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                                         <div className="text-xs text-slate-500 mb-2">Totals for these {scoredDays} days, in qtl</div>
                                         <div className="grid grid-cols-2 sm:grid-cols-5 gap-x-4 gap-y-3">
                                             {totals.map(t => (
-                                                <div key={t.label}>
+                                                <div key={t.label} className="flex flex-col">
                                                     <div className="text-xs font-medium text-slate-500">
-                                                        {t.label}{' '}
-                                                        <InfoTip title={t.label}>{t.info}</InfoTip>
+                                                        <Tipped text={t.label} info={t.info} />
                                                     </div>
-                                                    <div className="mt-0.5 text-base font-bold text-slate-900">{qtl(t.value)}</div>
+                                                    {/* At the bottom, so the numbers line up when a name wraps. */}
+                                                    <div className="mt-auto pt-0.5 text-base font-bold text-slate-900">{qtl(t.value)}</div>
                                                 </div>
                                             ))}
                                         </div>
@@ -832,7 +853,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                         info={<>
                             <p>For each delivery day, how far the cane that arrived was from the Required cane.</p>
                             <p>Plant Indent Error % = (Actual Receipt − Required) ÷ Required.</p>
-                            <p>ML Error % = (ML Arrival − Required) ÷ Required.</p>
+                            <p>Model Error % = (Model Arrival − Required) ÷ Required.</p>
                             <p>Same days as the accuracy figures. Point at a day to see its numbers.</p>
                         </>}
                     />
@@ -845,7 +866,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                     ) : <>
                         <div className="mt-3 mb-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600">
                             <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.plant} />Plant Indent Error %</span>
-                            <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.ml} />ML Error %</span>
+                            <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.ml} />Model Error %</span>
                         </div>
                         <DifferenceChart days={diffDays} qtl={qtl} dayLabel={day} />
                     </>}

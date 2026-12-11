@@ -58,7 +58,7 @@ export const LogicExplanationModal: React.FC<LogicExplanationModalProps> = ({ is
                         <h2 id="logic-modal-title" className="text-xl font-bold text-slate-800">How the Recommendation Is Calculated</h2>
                         <p className="text-xs text-slate-500 mt-0.5">
                             Every number can be traced through these six steps. The app always shows two figures side by side:
-                            the classical <strong>Excel Model</strong> value and the improved <strong>ML Recommended</strong> value.
+                            the classical <strong>Excel Model</strong> value and the improved <strong>Model Recommended</strong> value.
                         </p>
                     </div>
                     <button onClick={onClose} className="p-1 rounded-full text-slate-500 hover:bg-slate-100" aria-label="Close modal">
@@ -82,7 +82,7 @@ export const LogicExplanationModal: React.FC<LogicExplanationModalProps> = ({ is
                         <Step icon={<Sparkles size={24} />} title="2. Predicting the delivery rate">
                            <p>The key uncertainty: <em>“if we order 1,000 qtl, how much will actually come?”</em></p>
                            <p>A model trained on <strong>four seasons</strong> of this mill's own records predicts this per centre, per day, from 13 signals — week of the season, the farm calendar (mustard/wheat harvest, planting, festivals, rain), gate vs village centre, and the centre's recent delivery trend.</p>
-                           <p className="text-xs">Fully transparent: hover any ML value to see the predicted rate behind it.</p>
+                           <p className="text-xs">Fully transparent: hover any Model Recommended value to see the predicted rate behind it.</p>
                         </Step>
 
                         <Step icon={<Target size={24} />} title="3. Sharing out the daily requirement">
@@ -96,7 +96,7 @@ export const LogicExplanationModal: React.FC<LogicExplanationModalProps> = ({ is
                            <p className="text-xs">where the <strong>pipeline</strong> is cane already on its way from the last three days' orders (their D2/D3/D4 portions), and <strong>overrun</strong> is the season-wide delivered-vs-ordered ratio. This column reproduces the mill's Excel sheet exactly.</p>
                         </Step>
 
-                        <Step icon={<TrendingUp size={24} />} title="5. The ML Recommended column">
+                        <Step icon={<TrendingUp size={24} />} title="5. The Model Recommended column">
                             <p>Orders the way the mill actually orders — a full daily amount, not a top-up:</p>
                             <p className="text-xs"><code>recommendation = centre requirement ÷ predicted delivery rate</code></p>
                             <p className="text-xs">If farmers are expected to deliver 85% of what's ordered, the app recommends 118% of the need — <em>“indent more than we crush.”</em> Validated against two full seasons: ~85–90% accurate through the peak.</p>
