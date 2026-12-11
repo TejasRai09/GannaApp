@@ -32,7 +32,7 @@ import { Header } from '../components/common/Header';
 import { useAuth } from '../context/AuthContext';
 import { addDays, formatDateGB } from '../services/dateUtils';
 import {
-    getScorecard, getScorecardRows, fulfilmentPct, biasPct, yieldPct,
+    getScorecard, getScorecardRows, fulfilmentPct, biasPct,
     type Scorecard, type ScorecardDay, type ScorecardRow,
 } from '../services/feedbackService';
 import { downloadXlsx, type XlsxColumn } from '../services/xlsxWriter';
@@ -241,7 +241,6 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
     const plantAcc = o ? fulfilmentPct(o.plantAbsError, o.requirement) : null;
     const appBias = o ? biasPct(o.appBias, o.requirement) : null;
     const plantBias = o ? biasPct(o.plantBias, o.requirement) : null;
-    const observedYield = o ? yieldPct(o.arrived, o.ordered) : null;
     const scoredDays = o?.days ?? 0;
     const cov = score?.coverage;
 
@@ -324,7 +323,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
 
                 {/* Headline */}
                 <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div className="p-4 rounded-lg bg-emerald-50 border border-emerald-200">
                             <div className="text-xs font-semibold text-emerald-800 uppercase tracking-wide" title="Share of the requirement met by the cane that actually arrived against the plant indent.">Plant Indent accuracy</div>
                             <div className="text-3xl font-bold mt-1"><Pct v={plantAcc} bold /></div>
@@ -336,26 +335,6 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout }) => {
                             <div className="text-3xl font-bold mt-1"><Pct v={appAcc} bold /></div>
                             <div className="text-xs text-slate-500 mt-1"><Direction pct={appBias} /></div>
                             <div className="text-xs text-slate-400 mt-0.5">{o?.appWins ?? 0} day{(o?.appWins ?? 0) === 1 ? '' : 's'} closer</div>
-                        </div>
-                        <div className="p-4 rounded-lg bg-sky-50 border border-sky-200">
-                            <div className="text-xs font-semibold text-sky-800 uppercase tracking-wide">Delivery rate</div>
-                            <div className="text-3xl font-bold mt-1 text-sky-900">
-                                {observedYield === null ? '—' : `${observedYield.toFixed(1)}%`}
-                            </div>
-                            <div className="text-xs text-slate-500 mt-1">of the plant indent arrived</div>
-                            <div className="text-xs text-slate-400 mt-0.5">
-                                {fmt(o?.arrived)} of {fmt(o?.ordered)} qtl
-                            </div>
-                        </div>
-                        <div className="p-4 rounded-lg bg-slate-50 border border-slate-200">
-                            <div className="text-xs font-semibold text-slate-700 uppercase tracking-wide">Evidence</div>
-                            <div className="text-3xl font-bold mt-1 text-slate-800">{scoredDays}</div>
-                            <div className="text-xs text-slate-500 mt-1">day{scoredDays === 1 ? '' : 's'} compared</div>
-                            {cov && (
-                                <div className="text-xs text-slate-400 mt-0.5">
-                                    {cov.with_arrived} of {cov.total_rows} rows have arrivals
-                                </div>
-                            )}
                         </div>
                     </div>
 
