@@ -311,12 +311,12 @@ export const DashboardSummary: React.FC<Props> = ({
                 </section>
             )}
 
+            {latest && totals && <SeasonAccuracy totals={totals} first={receiptDays[0].iso} last={latest.deliveryDate} />}
+
             <div className="dashboard-deliveries">
                 <PredictedIndent run={latestRun} onViewRun={onViewRun} />
                 <ClosedDelivery delivery={latest} status={scoreError ? 'Could not load closed deliveries.' : score ? 'No closed deliveries yet.' : 'Loading closed deliveries…'} />
             </div>
-
-            {latest && totals && <SeasonAccuracy totals={totals} first={receiptDays[0].iso} last={latest.deliveryDate} />}
 
             {arrivalRows.length > 0 && <ArrivalTimeline rows={arrivalRows} />}
 
