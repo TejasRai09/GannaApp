@@ -16,7 +16,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
     AlertTriangle, ArrowRight, BrainCircuit, CalendarDays, ChartColumn, ChartLine,
-    ClipboardCheck, Factory, Loader2, Target, Truck, type LucideIcon,
+    ClipboardCheck, Clock, Factory, Loader2, Target, Truck, type LucideIcon,
 } from 'lucide-react';
 import type { CalculationRun, IndentResultRow, StoredData, YardBalanceRow } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -291,6 +291,45 @@ const DAY_COLS: DayCol[] = [
     },
 ];
 
+// ── The indent lifecycle table ───────────────────────────────────────────────
+
+/** One day of an indent's cane: arrived (in the purchase file), expected, or not known. */
+interface LifeCell { qty: number | null; kind: 'arrived' | 'expected' | 'unknown' }
+interface LifeRow {
+    /** Delivery date. */
+    iso: string;
+    /** The day the indent was placed. */
+    issue: string;
+    status: 'partly' | 'fully' | 'model';
+    indent: number;
+    /** Cane arrived so far; null for the model's row, which is not placed yet. */
+    received: number | null;
+    /** D1, D2, D3, D4 and later. */
+    cells: LifeCell[];
+}
+
+const LIFE_STATUS: Record<LifeRow['status'], { label: string; className: string }> = {
+    partly: { label: 'Partially open', className: 'bg-yellow-100 text-yellow-800' },
+    fully: { label: 'Fully open', className: 'bg-sky-100 text-sky-800' },
+    model: { label: 'Model Predicted', className: 'bg-indigo-100 text-indigo-800' },
+};
+
+const LIFE_CELL: Record<LifeCell['kind'], string> = {
+    arrived: 'text-blue-700 font-medium',
+    expected: 'bg-orange-50 text-orange-800 italic',
+    unknown: 'text-slate-300',
+};
+
+const D_COLS: { head: string; info: string }[] = [
+    { head: 'D1', info: 'Cane that came on the delivery date.' },
+    { head: 'D2', info: 'Cane that came the day after the delivery date.' },
+    { head: 'D3', info: 'Cane that came two days after the delivery date.' },
+    { head: 'D4+', info: 'Cane that came three or more days after the delivery date.' },
+];
+
+/** Most rows the lifecycle table shows; the newest are kept. */
+const LIFE_ROWS = 8;
+
 /** Days shown in the table. */
 const TABLE_DAYS = 7;
 /** Below this many complete days the Scorecard names no winner; said here too. */
@@ -313,6 +352,9 @@ export const DashboardSummary: React.FC<Props> = (props) => {
     // ── What the files hold ──
     const files = useMemo(() => {
         const receivedByDay = new Map<string, number>();
+        // Cane against each indent (by its delivery date), by the day it came:
+        // [D1 on the day, D2 the day after, D3, D4 and later].
+        const arrivalsByIndent = new Map<string, number[]>();
         let lastPurchase = '';
         let firstPurchase = '';
         for (const r of purchaseData?.data ?? []) {
@@ -320,14 +362,24 @@ export const DashboardSummary: React.FC<Props> = (props) => {
             // Up to yesterday only. A file exported during the day holds part
             // of today, and part of a day is not that day's receipts.
             if (!k || k > yesterdayIso) continue;
-            receivedByDay.set(k, (receivedByDay.get(k) || 0) + qtyOf(r));
+            const q = qtyOf(r);
+            receivedByDay.set(k, (receivedByDay.get(k) || 0) + q);
             if (k > lastPurchase) lastPurchase = k;
             if (!firstPurchase || k < firstPurchase) firstPurchase = k;
+            const di = isoOf(pick(r, ['Indent Date']));
+            if (di) {
+                const a = arrivalsByIndent.get(di) || [0, 0, 0, 0];
+                a[Math.min(3, Math.max(0, daysFrom(di, k)))] += q;
+                arrivalsByIndent.set(di, a);
+            }
         }
         let lastIndent = '';
+        const indentByDay = new Map<string, number>();
         for (const r of indentData?.data ?? []) {
             const k = isoOf(pick(r, ['Indent Date']));
-            if (k && k > lastIndent) lastIndent = k;
+            if (!k) continue;
+            indentByDay.set(k, (indentByDay.get(k) || 0) + qtyOf(r));
+            if (k > lastIndent) lastIndent = k;
         }
         let yard: { date: string; gate: number; centre: number } | null = null;
         for (const r of yardBalanceData?.data ?? []) {
@@ -339,7 +391,7 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                 centre: parseFloat(String(pick(r, ['Centre', 'Center']) ?? '')) || 0,
             };
         }
-        return { receivedByDay, lastPurchase, firstPurchase, lastIndent, yard };
+        return { receivedByDay, arrivalsByIndent, indentByDay, lastPurchase, firstPurchase, lastIndent, yard };
     }, [purchaseData, indentData, yardBalanceData, yesterdayIso]);
 
     const missing = [
@@ -439,6 +491,70 @@ export const DashboardSummary: React.FC<Props> = (props) => {
 
     const purchaseBehind = files.lastPurchase ? daysFrom(files.lastPurchase, yesterdayIso) : null;
     const yardNow = files.yard && files.yard.date >= yesterdayIso ? files.yard : null;
+
+    // ── Indent lifecycle: indents whose cane is still arriving, D1 to D4 ──
+    // Only open indents. Once an indent's four days are all in, it belongs to
+    // the complete days in the table below, and is not shown twice.
+    const lifecycle = useMemo(() => {
+        const last = files.lastPurchase;
+        if (!last) return null;
+        const lag = latest?.lag ?? props.deliveryLagDays ?? 3;
+
+        // How an indent's cane comes in, per quintal indented, from the last
+        // seven indents whose four days are all in the purchase file.
+        let pattern: number[] | null = null;
+        let patternFrom = '', patternTo = '';
+        let indented = 0;
+        const came = [0, 0, 0, 0];
+        for (let k = 3; k < 10; k++) {
+            const key = addDaysIso(last, -k);
+            const q = files.indentByDay.get(key) || 0;
+            const got = files.arrivalsByIndent.get(key);
+            if (q <= 0 || !got) continue;
+            indented += q;
+            for (let l = 0; l < 4; l++) came[l] += got[l];
+            if (!patternTo) patternTo = key;
+            patternFrom = key;
+        }
+        if (indented > 0) pattern = came.map(v => v / indented);
+
+        const rows: LifeRow[] = [];
+        // Open from two days before the last receipts: that indent's fourth
+        // day is the first one not in the purchase file.
+        for (let d = addDaysIso(last, -2); files.lastIndent && d <= files.lastIndent; d = addDaysIso(d, 1)) {
+            const indent = files.indentByDay.get(d) || 0;
+            const seen = files.arrivalsByIndent.get(d) || [0, 0, 0, 0];
+            const cells = [0, 1, 2, 3].map((l): LifeCell =>
+                addDaysIso(d, l) <= last
+                    ? { qty: seen[l], kind: 'arrived' }
+                    : indent > 0 && pattern
+                        ? { qty: indent * pattern[l], kind: 'expected' }
+                        : { qty: null, kind: 'unknown' });
+            const arrived = cells.filter(c => c.kind === 'arrived');
+            if (indent <= 0 && arrived.length === 0) continue;
+            rows.push({
+                iso: d, issue: addDaysIso(d, -lag), status: arrived.length ? 'partly' : 'fully', indent,
+                received: arrived.reduce((s, c) => s + (c.qty ?? 0), 0), cells,
+            });
+        }
+
+        // The model's indent for the next day, while it is still to be placed.
+        // Its days add up to the arrival the model itself expects, as on the
+        // indent card, spread over the days the way recent indents came in.
+        let model = false;
+        if (latest && latest.forIso > files.lastIndent && latest.forIso >= todayIso) {
+            const share = pattern ? pattern.reduce((s, v) => s + v, 0) : 0;
+            const expected = latest.expected;
+            rows.push({
+                iso: latest.forIso, issue: latest.runIso, status: 'model', indent: latest.total, received: null,
+                cells: [0, 1, 2, 3].map((l): LifeCell => expected !== null && pattern && share > 0
+                    ? { qty: (expected * pattern[l]) / share, kind: 'expected' }
+                    : { qty: null, kind: 'unknown' }),
+            });
+            model = true;
+        }
+        return { rows: rows.slice(-LIFE_ROWS), pattern, patternFrom, patternTo, last, lag, model };
+    }, [files, latest, todayIso, props.deliveryLagDays]);
 
     // ── Scorecard: the same call and period as the Scorecard page opens with ──
     const [score, setScore] = useState<Scorecard | null>(null);
@@ -872,6 +988,128 @@ export const DashboardSummary: React.FC<Props> = (props) => {
                     </>}
                 </section>
             </div>
+
+            {/* ── Indent lifecycle, D1 to D4 ── */}
+            {lifecycle && lifecycle.rows.length > 0 && (
+                <section className={`${PANEL} p-5`}>
+                    <PanelHead
+                        icon={Clock}
+                        tone="slate"
+                        title="Indent lifecycle"
+                        sub={`Indents whose cane is still arriving, D1 to D4 · receipts up to ${day(lifecycle.last)}`}
+                        info={<>
+                            <p>An indent's cane comes in over four days: D1 on the delivery date, D2 the day after, then D3, then D4 and later.</p>
+                            <p>Days that are in the purchase file show the cane that arrived. Later days show the cane expected.</p>
+                            <p>Once all four days are in, the indent moves to the complete days below.</p>
+                        </>}
+                        right={
+                            <div className="flex items-center gap-4 text-xs text-slate-600 pt-1">
+                                <span className="inline-flex items-center gap-1.5">
+                                    <span aria-hidden="true" className="w-2.5 h-2.5 rounded-sm bg-blue-600" />Arrived
+                                </span>
+                                <span className="inline-flex items-center gap-1.5">
+                                    <span aria-hidden="true" className="w-2.5 h-2.5 rounded-sm bg-orange-400" />Expected
+                                    <InfoTip title="Expected">
+                                        <p>Cane still to come, for days not yet in the purchase file.</p>
+                                        {lifecycle.pattern && <>
+                                            <p>Indent × the share of an indent that came on that day, over the last 7 indents whose cane has fully arrived ({day(lifecycle.patternFrom)} – {day(lifecycle.patternTo)}):</p>
+                                            <TipRows>
+                                                {D_COLS.map((c, i) => <TipRow key={c.head} label={c.head} value={pct(lifecycle.pattern![i] * 100)} />)}
+                                                <TipRow label="All four days" value={pct(lifecycle.pattern.reduce((s, v) => s + v, 0) * 100)} total />
+                                            </TipRows>
+                                            {!pad && <p>These shares are of the slips in the indent file, so they can differ from the delivery rate above, which is of the Plant Indent.</p>}
+                                        </>}
+                                        {lifecycle.model && latest?.expected != null && (
+                                            <p>Model Predicted row: the arrival the model expects, {qtl(latest.expected)} qtl, spread over the four days the same way.</p>
+                                        )}
+                                    </InfoTip>
+                                </span>
+                            </div>
+                        }
+                    />
+                    <div className="mt-4 overflow-x-auto -mx-5 px-5">
+                        <table className="w-full text-sm">
+                            <thead>
+                                <tr className="text-xs font-semibold text-slate-600">
+                                    <th className="px-3 py-2.5 text-left whitespace-nowrap bg-slate-50 rounded-l-lg">
+                                        <span className="inline-flex items-center gap-1">
+                                            Status
+                                            <InfoTip title="Status">
+                                                <p>Partially open: some of its days are in the purchase file; the rest are expected.</p>
+                                                <p>Fully open: none of its days are in the purchase file yet.</p>
+                                                <p>Model Predicted: the model's indent for the next day, not placed yet.</p>
+                                            </InfoTip>
+                                        </span>
+                                    </th>
+                                    <th className="px-3 py-2.5 text-left whitespace-nowrap bg-slate-50">
+                                        <span className="inline-flex items-center gap-1">
+                                            Issue Date
+                                            <InfoTip title="Issue Date"><p>The day the indent was placed, {lifecycle.lag} days before the delivery date.</p></InfoTip>
+                                        </span>
+                                    </th>
+                                    <th className="px-3 py-2.5 text-left whitespace-nowrap bg-slate-50">
+                                        <span className="inline-flex items-center gap-1">
+                                            Delivery Date
+                                            <InfoTip title="Delivery Date"><p>The day the cane is wanted. It is the Indent Date in the indent and purchase files.</p></InfoTip>
+                                        </span>
+                                    </th>
+                                    <th className="px-3 py-2.5 text-right whitespace-nowrap bg-slate-50">
+                                        <span className="inline-flex items-center gap-1 justify-end">
+                                            Indent Qty
+                                            <InfoTip title="Indent Qty">
+                                                <p>{pad ? "The plant team's decided indent for that day, from the Daily Indent Pad." : 'Slips issued for that day, from the indent file.'}</p>
+                                                {lifecycle.model && <p>For the Model Predicted row: the Model Predicted Indent.</p>}
+                                            </InfoTip>
+                                        </span>
+                                    </th>
+                                    <th className="px-3 py-2.5 text-right whitespace-nowrap bg-slate-50">
+                                        <span className="inline-flex items-center gap-1 justify-end">
+                                            Actual Receipt
+                                            <InfoTip title="Actual Receipt"><p>Cane that has arrived against the indent so far: its days that are in the purchase file, up to {day(lifecycle.last)}.</p></InfoTip>
+                                        </span>
+                                    </th>
+                                    {D_COLS.map((c, i) => (
+                                        <th key={c.head} className={`px-3 py-2.5 text-center whitespace-nowrap bg-slate-50 ${i === D_COLS.length - 1 ? 'rounded-r-lg' : ''}`}>
+                                            <span className="inline-flex items-center gap-1 justify-center">
+                                                {c.head}
+                                                <InfoTip title={c.head}><p>{c.info}</p></InfoTip>
+                                            </span>
+                                        </th>
+                                    ))}
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                                {lifecycle.rows.map(r => (
+                                    <tr key={`${r.iso}-${r.status}`} className={r.status === 'model' ? 'bg-indigo-50/50' : 'hover:bg-slate-50'}>
+                                        <td className="px-3 py-2.5 whitespace-nowrap">
+                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${LIFE_STATUS[r.status].className}`}>
+                                                {LIFE_STATUS[r.status].label}
+                                            </span>
+                                        </td>
+                                        <td className="px-3 py-2.5 whitespace-nowrap text-slate-500">{day(r.issue)}</td>
+                                        <td className="px-3 py-2.5 whitespace-nowrap font-semibold text-slate-800">{day(r.iso)}</td>
+                                        <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap font-semibold text-slate-800">
+                                            {r.indent > 0 ? qtl(r.indent) : <span className="font-normal text-slate-400">Not in file</span>}
+                                        </td>
+                                        <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                                            {r.received === null
+                                                ? <span className="italic text-slate-400">Pending</span>
+                                                : r.status === 'fully'
+                                                    ? <span className="text-slate-400">Not yet</span>
+                                                    : <span className="font-bold text-blue-700">{qtl(r.received)}</span>}
+                                        </td>
+                                        {r.cells.map((c, i) => (
+                                            <td key={i} className={`px-3 py-2.5 text-center tabular-nums whitespace-nowrap ${LIFE_CELL[c.kind]}`}>
+                                                {c.qty === null ? '–' : qtl(c.qty)}
+                                            </td>
+                                        ))}
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            )}
 
             {/* ── Last complete days ── */}
             <section className={`${PANEL} p-5`}>
