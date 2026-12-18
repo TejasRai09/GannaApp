@@ -38,12 +38,19 @@ const HEIGHT = 240;
 
 /** The width of a box, kept current as the window changes. */
 const useWidth = () => {
+    const [ref, width] = useSize();
+    return [ref, width.width] as const;
+};
+
+/** Width and height of the chart box, kept current as the page resizes. */
+const useSize = () => {
     const ref = useRef<HTMLDivElement>(null);
-    const [width, setWidth] = useState(0);
+    const [size, setSize] = useState({ width: 0, height: 0 });
     useLayoutEffect(() => {
         const el = ref.current;
         if (!el) return;
-        const measure = () => setWidth(el.clientWidth);
+        const measure = () => setSize(prev => prev.width === el.clientWidth && prev.height === el.clientHeight
+            ? prev : { width: el.clientWidth, height: el.clientHeight });
         measure();
         if (typeof ResizeObserver === 'undefined') {
             window.addEventListener('resize', measure);
@@ -53,7 +60,7 @@ const useWidth = () => {
         ro.observe(el);
         return () => ro.disconnect();
     }, []);
-    return [ref, width] as const;
+    return [ref, size] as const;
 };
 
 /** A round step that splits `span` into about `parts` parts: 1, 2, 2.5 or 5 × a power of ten. */
@@ -154,14 +161,17 @@ export const ReceivedChart: React.FC<{
     target: number | null;
     qtl: (v: number) => string;
     dayLabel: (iso: string) => string;
-}> = ({ days, target, qtl, dayLabel }) => {
+    /** Grow to the height of the panel it sits in, never below the standard height. */
+    fill?: boolean;
+}> = ({ days, target, qtl, dayLabel, fill = false }) => {
     const gradientId = useId();
-    const [box, width] = useWidth();
+    const [box, { width, height: boxHeight }] = useSize();
+    const H = fill ? Math.max(HEIGHT, boxHeight) : HEIGHT;
     const n = days.length;
     const reader = useReader(n);
     const M = { top: 10, right: 4, bottom: 24, left: 64 };
     const plotW = Math.max(0, width - M.left - M.right);
-    const plotH = HEIGHT - M.top - M.bottom;
+    const plotH = H - M.top - M.bottom;
     const peak = Math.max(1, target ?? 0, ...days.map(d => d.qty ?? 0));
     const step = niceStep(peak, 3);
     const yMax = Math.ceil((peak * 1.04) / step) * step;
@@ -188,10 +198,10 @@ export const ReceivedChart: React.FC<{
             onFocus={reader.onFocus}
             onBlur={reader.onBlur}
             className="relative rounded-md outline-none focus-visible:ring-2 focus-visible:ring-[#003580] focus-visible:ring-offset-2"
-            style={{ height: HEIGHT }}
+            style={fill ? { height: '100%', minHeight: HEIGHT } : { height: HEIGHT }}
         >
             {width > 0 && (
-                <svg width={width} height={HEIGHT} aria-hidden="true" className="block select-none" onPointerLeave={() => reader.setActive(null)}>
+                <svg width={width} height={H} aria-hidden="true" className="block select-none" onPointerLeave={() => reader.setActive(null)}>
                     <defs>
                         <linearGradient id={gradientId} x2="0" y2="1">
                             <stop stopColor="#78a7eb" />
@@ -217,7 +227,7 @@ export const ReceivedChart: React.FC<{
                         <line x1={M.left} x2={width - M.right} y1={y(target)} y2={y(target)} stroke={INK.target} strokeWidth={1.5} strokeDasharray="6 4" />
                     )}
                     {days.map((d, i) => (n - 1 - i) % labelEvery === 0 && (
-                        <text key={d.iso} x={M.left + (i + 0.5) * band} y={HEIGHT - 6} textAnchor={i === n - 1 && band < 38 ? 'end' : 'middle'} fontSize={FONT} fill={INK.tick}>
+                        <text key={d.iso} x={M.left + (i + 0.5) * band} y={H - 6} textAnchor={i === n - 1 && band < 38 ? 'end' : 'middle'} fontSize={FONT} fill={INK.tick}>
                             {dayLabel(d.iso)}
                         </text>
                     ))}
@@ -374,7 +384,7 @@ export const DifferenceChart: React.FC<{
                     <div className="space-y-0.5">
                             <ReadRow label="Requirement" value={qtl(ad.required)} strong />
                             <ReadRow swatch={<LineKey color={ON_DARK.plant} />} label="Receipt" value={qtl(ad.arrived)} extra={signed(ap.plant)} />
-                            <ReadRow swatch={<LineKey color={ON_DARK.ml} dashed />} label="Model Receipt (Expected)" value={qtl(ad.mlArrived)} extra={signed(ap.ml)} />
+                            <ReadRow swatch={<LineKey color={ON_DARK.ml} dashed />} label="Expt. Receipt (Model)" value={qtl(ad.mlArrived)} extra={signed(ap.ml)} />
                     </div>
                 </Readout>
             )}

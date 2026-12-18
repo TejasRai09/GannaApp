@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import type { Page, DataType } from '../App';
 import type { StoredData, Bonding, CalculationRun, YardBalanceRow } from '../types';
-import { Info, Calculator, History, Database, BarChart3 } from 'lucide-react';
+import { Info, Calculator, Database } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { can } from '../services/permissions';
 import { DashboardSummary } from '../components/DashboardSummary';
@@ -68,30 +68,24 @@ export const DashboardPage: React.FC<DashboardProps> = (props) => {
         if (type === 'purchase') handleFileUpdate('purchase', props.setPurchaseData, file);
     };
 
-    const actions = (
+    const reportNav = (
         <>
             {canCalculate && (
-                <button onClick={onGoToCalculator} className="dashboard-action dashboard-action-primary">
-                    <Calculator size={16} aria-hidden="true" /> Calculator
+                <button type="button" onClick={onGoToCalculator}>
+                    <Calculator aria-hidden="true" /> Calculator
                 </button>
             )}
             {canManageData && (
-                <button onClick={() => setIsDataModalOpen(true)} className="dashboard-action">
-                    <Database size={16} aria-hidden="true" /> Manage data
+                <button type="button" onClick={() => setIsDataModalOpen(true)}>
+                    <Database aria-hidden="true" /> Manage data
                 </button>
             )}
-            <button onClick={() => onNavigate('variance')} className="dashboard-action">
-                <BarChart3 size={16} aria-hidden="true" /> Scorecard
-            </button>
-            <button onClick={() => onNavigate('history')} className="dashboard-action">
-                <History size={16} aria-hidden="true" /> History
-            </button>
         </>
     );
 
     return (
         <div className="dashboard-page min-h-screen flex flex-col">
-            <Header pageTitle="Dashboard" onNavigate={onNavigate} onLogout={onLogout} dashboard />
+            <Header pageTitle="Dashboard" onNavigate={onNavigate} onLogout={onLogout} dashboard reportNav={reportNav} />
 
             <main className="dashboard-frame dashboard-main flex-grow space-y-5">
                 {props.errorMessage && !isDataModalOpen && (
@@ -112,7 +106,6 @@ export const DashboardPage: React.FC<DashboardProps> = (props) => {
                         seasonStart={props.orgSeasonStartDate ?? null}
                         latestRun={props.latestRun}
                         onViewRun={props.onViewRun}
-                        actions={actions}
                         onOpenScorecard={() => onNavigate('variance')}
                     />
                 </ErrorBoundary>

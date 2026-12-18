@@ -1,5 +1,5 @@
 import React from 'react';
-import { LogOut, HelpCircle, LayoutGrid, Users, Settings, Info, UserX, Building2, BarChart3, ScrollText, Sprout } from 'lucide-react';
+import { LogOut, HelpCircle, LayoutGrid, Users, Settings, Info, UserX, Building2, BarChart3, ScrollText, Sprout, ChartColumn, History, Power } from 'lucide-react';
 import { can, ROLE_LABEL } from '../../services/permissions';
 import type { Page } from '../../App';
 import { useAuth } from '../../context/AuthContext';
@@ -13,9 +13,11 @@ interface HeaderProps {
     onOpenSettings?: () => void;
     onOpenLogic?: () => void;
     dashboard?: boolean;
+    /** Extra report buttons placed before Scorecard and History in the dashboard header. */
+    reportNav?: React.ReactNode;
 }
 
-export const Header: React.FC<HeaderProps> = ({ pageTitle, onNavigate, onLogout, showSettings, showLogic, onOpenSettings, onOpenLogic, dashboard = false }) => {
+export const Header: React.FC<HeaderProps> = ({ pageTitle, onNavigate, onLogout, showSettings, showLogic, onOpenSettings, onOpenLogic, dashboard = false, reportNav }) => {
     const { currentUser, impersonator, stopImpersonating, currentOrganization } = useAuth();
     // Driven by the shared permission table rather than a role string compared
     // by hand, so a new role cannot quietly lose or gain a button here.
@@ -26,6 +28,50 @@ export const Header: React.FC<HeaderProps> = ({ pageTitle, onNavigate, onLogout,
     const showAudit = can.viewAudit(role);
     const displayName = currentUser?.name || currentUser?.email || '';
     const orgName = currentOrganization?.name;
+
+    if (dashboard) return (
+        <header className="dashboard-header sticky top-0 z-40">
+            {impersonator && (
+                <div className="bg-yellow-400 text-yellow-900 px-4 py-1 text-sm font-semibold flex items-center justify-center gap-4">
+                    <div className="flex items-center gap-2">
+                        <UserX size={16} />
+                        You are impersonating <span className="font-bold">{currentUser?.name}</span>.
+                    </div>
+                    <button onClick={stopImpersonating} className="px-2 py-0.5 bg-yellow-900/80 text-white text-xs rounded-md hover:bg-yellow-900">
+                        Return to Superadmin
+                    </button>
+                </div>
+            )}
+            <div className="dashboard-frame dashboard-toolbar">
+                <a className="dashboard-brand" href="#" aria-label="Dashboard"
+                    onClick={(e) => { e.preventDefault(); onNavigate('dashboard'); }}>
+                    <img className="poddar" src="/logo-poddar.png" alt="Poddar — Saroj Poddar Group" width={200} height={65} />
+                    <span className="brand-rule" aria-hidden="true" />
+                    <img className="zuari" src="/logo-zuari.png" alt="Zuari Industries" width={225} height={70} />
+                </a>
+                <nav className="report-nav" aria-label="Reports">
+                    {reportNav}
+                    {!isSuperAdmin && <>
+                        <button type="button" onClick={() => onNavigate('variance')}><ChartColumn aria-hidden="true" /> Scorecard</button>
+                        <button type="button" onClick={() => onNavigate('history')}><History aria-hidden="true" /> History</button>
+                    </>}
+                </nav>
+                {displayName && (
+                    <div className="dashboard-identity" data-initial={displayName.trim().charAt(0).toUpperCase()}>
+                        <span className="text-sm font-semibold text-slate-800" title={displayName}>{displayName}</span>
+                        {role && <span className="dashboard-role">{ROLE_LABEL[role]}</span>}
+                    </div>
+                )}
+                <div className="dashboard-header-controls">
+                    {showTeam && <button type="button" onClick={() => onNavigate('team')}><Users aria-hidden="true" /> Team</button>}
+                    {showAudit && <button type="button" onClick={() => onNavigate('audit')} aria-label="Activity Log"><ScrollText aria-hidden="true" /></button>}
+                    {showBranding && <button type="button" onClick={() => onNavigate('branding')} aria-label="Branding Settings"><Building2 aria-hidden="true" /></button>}
+                    {!isSuperAdmin && <button type="button" onClick={() => onNavigate('help')} aria-label="Help & Glossary"><HelpCircle aria-hidden="true" /> Help</button>}
+                    <button type="button" className="sign-out" onClick={onLogout}><Power aria-hidden="true" /> Sign out</button>
+                </div>
+            </div>
+        </header>
+    );
 
     return (
         <header className={dashboard ? 'dashboard-header sticky top-0 z-40' : 'bg-white shadow-sm sticky top-0 z-40'}>
