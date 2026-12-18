@@ -969,6 +969,7 @@ const AppContent: React.FC = () => {
             infoMessage={info} errorMessage={error} onGoToCalculator={navigateToCalculator}
             orgSeasonStartDate={plantStartDate || null}
             latestRun={latestRun} onViewRun={handleViewHistoryItem}
+            runs={calculationHistory}
             centerMapping={centerMapping}
             handleFileUpdate={handleFileUpdate}
             handleMappingFileUpload={handleMappingFileUpload}

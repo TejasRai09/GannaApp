@@ -35,13 +35,31 @@ export const deliverySheetRow = (row: DeliveryFigures) => [
     deliveryPercent(row.plantMiss, row.requirement), deliveryPercent(row.appMiss, row.requirement), winnerLabel(row.winner),
 ];
 
-export const DeliveryHead: React.FC<{ skipDate?: boolean }> = ({ skipDate = false }) => <>
+const ErrorTip: React.FC<{ model: boolean; example?: DeliveryFigures }> = ({ model, example }) => {
+    const receiptName = model ? 'Expt. Receipt (Model)' : 'Receipt';
+    const receipt = example ? (model ? example.appArrived : example.arrived) : null;
+    return (
+        <InfoTip title={model ? 'Model Error %' : 'Plant Error %'}>
+            <p>How far {model ? 'the receipt the model indent would have brought' : 'the cane actually received'} was from the cane required that day.</p>
+            <p className="mt-2 font-semibold">({receiptName} − Required) ÷ Required × 100</p>
+            {example && receipt !== null && example.requirement ? (
+                <p className="mt-2">Example, {formatDateGB(example.deliveryDate)}: {receiptVarianceFormula(receipt, example.requirement)}</p>
+            ) : null}
+            <p className="mt-2">Plus (+) means more cane came than required; minus (−) means less. Closer to 0% is better.</p>
+            <p className="mt-2">Predominant shows whichever of Plant and Model was closer to 0% that day.</p>
+        </InfoTip>
+    );
+};
+
+export const DeliveryHead: React.FC<{ skipDate?: boolean; example?: DeliveryFigures }> = ({ skipDate = false, example }) => <>
     {DELIVERY_COLUMNS.slice(skipDate ? 1 : 0).map(({ header }) => (
         <th key={header} scope="col" className={`px-3 py-2.5 whitespace-nowrap font-semibold bg-slate-50 ${header === 'Date' ? 'text-left' : 'text-right'}`}>
             {header}
             {header === 'Expt. Receipt (Model)' && <> <InfoTip title={header}>
                 <p>Uses the model indent and observed arrival rates where available. Other receipts use the recorded weight.</p>
             </InfoTip></>}
+            {header === 'Plant Error %' && <> <ErrorTip model={false} example={example} /></>}
+            {header === 'Model Error %' && <> <ErrorTip model example={example} /></>}
         </th>
     ))}
 </>;
@@ -77,7 +95,7 @@ export const DeliveryHistoryTable: React.FC<{
     <div className="dashboard-table-scroll max-h-[460px]" tabIndex={0} role="region" aria-label={label}>
         <table className="delivery-ledger dashboard-table w-full text-sm text-slate-800">
             <thead className="sticky top-0 z-10 text-xs text-slate-600">
-                <tr><DeliveryHead /></tr>
+                <tr><DeliveryHead example={rows[0]} /></tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
                 {rows.map(row => (

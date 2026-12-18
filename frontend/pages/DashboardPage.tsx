@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import type { Page, DataType } from '../App';
 import type { StoredData, Bonding, CalculationRun, YardBalanceRow } from '../types';
-import { Info, Calculator, Database } from 'lucide-react';
+import { Info, Calculator, Database, FlaskConical } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { can } from '../services/permissions';
 import { DashboardSummary } from '../components/DashboardSummary';
+import { Model2View } from '../components/Model2View';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
 import { Header } from '../components/common/Header';
 import { DataManagerModal } from '../components/DataManagerModal';
@@ -24,6 +25,8 @@ interface DashboardProps {
     errorMessage?: string | null;
     orgSeasonStartDate?: string | null;
     latestRun?: CalculationRun;
+    /** Saved runs, for the temporary Model 2 trial screen. */
+    runs?: CalculationRun[];
     onViewRun: (id: string) => void;
     centerMapping: { [key: string]: string };
     handleFileUpdate: (key: DataType, setter: (data: StoredData<any> | null) => void, file: File) => void;
@@ -56,6 +59,8 @@ export const DashboardPage: React.FC<DashboardProps> = (props) => {
     } = props;
 
     const [isDataModalOpen, setIsDataModalOpen] = useState(false);
+    // TEMPORARY: Model 2 trial screen.
+    const [showModel2, setShowModel2] = useState(false);
 
     // Only offer what this role can do, so no button ends in a refusal.
     const { currentUser } = useAuth();
@@ -80,6 +85,9 @@ export const DashboardPage: React.FC<DashboardProps> = (props) => {
                     <Database aria-hidden="true" /> Manage data
                 </button>
             )}
+            <button type="button" aria-pressed={showModel2} onClick={() => setShowModel2(v => !v)}>
+                <FlaskConical aria-hidden="true" /> Model 2
+            </button>
         </>
     );
 
@@ -98,7 +106,18 @@ export const DashboardPage: React.FC<DashboardProps> = (props) => {
                     </div>
                 )}
 
-                <ErrorBoundary section="Dashboard">
+                {showModel2 ? (
+                    <ErrorBoundary section="Model 2">
+                        <Model2View
+                            indentData={indentData}
+                            purchaseData={purchaseData}
+                            yardBalanceData={yardBalanceData}
+                            runs={props.runs ?? []}
+                            seasonStart={props.orgSeasonStartDate ?? null}
+                            onClose={() => setShowModel2(false)}
+                        />
+                    </ErrorBoundary>
+                ) : <ErrorBoundary section="Dashboard">
                     <DashboardSummary
                         indentData={indentData}
                         purchaseData={purchaseData}
@@ -108,7 +127,7 @@ export const DashboardPage: React.FC<DashboardProps> = (props) => {
                         onViewRun={props.onViewRun}
                         onOpenScorecard={() => onNavigate('variance')}
                     />
-                </ErrorBoundary>
+                </ErrorBoundary>}
             </main>
 
             {canManageData && (
