@@ -46,7 +46,7 @@ const TAB_CONTENT: Record<ActiveTab, { title: string; description: string }> = {
     },
     indent_calc: {
         title: "Calculation Engine",
-        description: "The step-by-step math behind the recommendation. See exactly how the system derived the final indent for each center, moving from Effective Requirement to Stock Adjustment to Final Indent."
+        description: "The step-by-step math behind the recommendation. See exactly how the Model Recommended indent for each center is worked out: its share of the requirement, the yard stock adjustment, then the expected delivery rate."
     },
     validation: {
         title: "Logic Audit",

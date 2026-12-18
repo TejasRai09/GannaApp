@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
-import type { CalculationResults, IndentCalculationBreakdownRow } from '../types';
-import { Filter, Target, Percent, Warehouse, Minus, Divide, CheckCircle, ArrowRight, FileText, Calculator, Database, Lightbulb, TrendingUp, AlertTriangle, BookOpen, Scale } from 'lucide-react';
+import type { CalculationResults } from '../types';
+import { modelSteps, type ModelStepRow } from '../services/modelSteps';
+import { Filter, Target, Warehouse, Divide, CheckCircle, ArrowRight, FileText, Calculator, Database, Lightbulb, AlertTriangle, BookOpen, Scale } from 'lucide-react';
 
 type ViewMode = 'technical' | 'business';
 
@@ -123,131 +124,116 @@ const CalculationRow: React.FC<{
     );
 };
 
-const CalculationFlow: React.FC<{ data: IndentCalculationBreakdownRow; viewMode: ViewMode }> = ({ data, viewMode }) => {
+const pct = (value: number) => `${(value * 100).toFixed(2)}%`;
+const qty = (value: number) => Math.round(value).toLocaleString('en-IN');
+const qty2 = (value: number) => value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const CalculationFlow: React.FC<{ data: ModelStepRow; viewMode: ViewMode; nowcast: boolean; windDownTarget?: number }> = ({ data, viewMode, nowcast, windDownTarget }) => {
+    const windDown = data.windDownShare !== null && windDownTarget !== undefined;
     return (
         <div className="space-y-6 pb-4">
-            <CalculationRow 
-                stepNumber="1"
-                title="Distribute Requirement" 
-                icon={<Target size={18} className="text-blue-700" />} 
-                color="bg-blue-100 text-blue-800"
-                viewMode={viewMode}
-                explanation={{
-                    technical: {
-                        logic: "Allocate the mill's effective daily requirement to this center based on its percentage share of total bonded cane.",
-                        formula: "Effective Requirement * (Center Bonding / Total Bonding)",
-                        source: "Parameters (Req) • Bonding File"
-                    },
-                    business: {
-                        strategy: "Ensuring Equity Among Farmers",
-                        goal: "To give every farmer a fair turn based on their committed supply quantity.",
-                        risk: "Ignoring this leads to favoritism complaints and unequal harvest progress across zones."
-                    }
-                }}
-            >
-                <DetailRow label="Effective Requirement" value={Math.round(data.effectiveRequirement).toLocaleString()} />
-                <DetailRow label="Center Bonding %" value={`${data.bondingPercentage.toFixed(2)}%`} />
-                <div className="h-px bg-slate-100 my-1" />
-                <DetailRow label="Requirement by Bonding" value={Math.round(data.requirementByBonding).toLocaleString()} isBold />
-            </CalculationRow>
+            {windDown ? (
+                <CalculationRow
+                    stepNumber="1"
+                    title="Share of the Wind-Down Plan"
+                    icon={<Target size={18} className="text-blue-700" />}
+                    color="bg-blue-100 text-blue-800"
+                    viewMode={viewMode}
+                    explanation={{
+                        technical: {
+                            logic: "In wind-down the mill sets the total indent. Each centre gets the same share it had in the latest indents.",
+                            formula: "Approved Wind-Down Total × Centre's Share of the Latest Indents",
+                            source: "Wind-down plan • Indent file"
+                        },
+                        business: {
+                            strategy: "Following the Approved Plan",
+                            goal: "To close the season on the volume the mill approved, keeping each centre's usual share.",
+                            risk: "Changing the split late in the season leaves some farmers with cane still standing."
+                        }
+                    }}
+                >
+                    <DetailRow label="Approved Wind-Down Total" value={qty(windDownTarget)} />
+                    <DetailRow label="Centre's Share of Latest Indents" value={pct(data.windDownShare ?? 0)} />
+                </CalculationRow>
+            ) : (
+                <>
+                    <CalculationRow
+                        stepNumber="1"
+                        title="Share of the Requirement"
+                        icon={<Target size={18} className="text-blue-700" />}
+                        color="bg-blue-100 text-blue-800"
+                        viewMode={viewMode}
+                        explanation={{
+                            technical: {
+                                logic: "Split the mill's requirement by how much cane each centre actually delivered in the last 14 days. A centre with no receipts in that time falls back to its bonding share.",
+                                formula: "Effective Requirement × Centre's Share of Last 14 Days' Receipts",
+                                source: "Parameters (Requirement) • Purchase File"
+                            },
+                            business: {
+                                strategy: "Ordering Where the Cane Is Coming From",
+                                goal: "To ask each centre for what it is really supplying now, not what was bonded at the start of the season.",
+                                risk: "Splitting by bonding alone under-orders the mill gate and over-orders slow centres."
+                            }
+                        }}
+                    >
+                        <DetailRow label="Effective Requirement" value={qty(data.effectiveRequirement)} />
+                        <DetailRow label="Share of Last 14 Days' Receipts" value={pct(data.receiptShare)} />
+                        <div className="h-px bg-slate-100 my-1" />
+                        <DetailRow label="Requirement Share" value={qty(data.requirementShare)} isBold />
+                        <p className="text-xs text-slate-400">Bonding share, for reference: {pct(data.bondingShare)}</p>
+                    </CalculationRow>
 
-            <CalculationRow 
-                stepNumber="2"
-                title="Adjust for Stock Levels" 
-                icon={<Warehouse size={18} className="text-cyan-700" />} 
-                color="bg-cyan-100 text-cyan-800"
-                viewMode={viewMode}
-                explanation={{
-                    technical: {
-                        logic: "Adjust the requirement to normalize stock levels. If stocks are low, we add to the requirement; if high, we subtract.",
-                        formula: "Requirement by Bonding + Stock Adjustment",
-                        source: "Parameters (Stock Levels)"
-                    },
-                    business: {
-                        strategy: "Optimizing Yard Inventory",
-                        goal: "To keep the cane yard 'fresh'. We slow down indents if the yard is full to prevent drying, and speed up if empty to prevent mill stoppages.",
-                        risk: "High stock = Drying/Weight Loss. Low Stock = Mill Stoppage (No Cane)."
-                    }
-                }}
-            >
-                <DetailRow label="Previous Result" value={Math.round(data.requirementByBonding).toLocaleString()} />
-                <DetailRow label="Stock Adjustment" value={Math.round(data.stockAdjustment).toLocaleString()} />
-                <div className="h-px bg-slate-100 my-1" />
-                <DetailRow label="Adjusted Requirement" value={Math.round(data.adjustedRequirement).toLocaleString()} isBold />
-            </CalculationRow>
+                    <CalculationRow
+                        stepNumber="2"
+                        title="Adjust for Yard Stock"
+                        icon={<Warehouse size={18} className="text-cyan-700" />}
+                        color="bg-cyan-100 text-cyan-800"
+                        viewMode={viewMode}
+                        explanation={{
+                            technical: {
+                                logic: "Bring the yard back to its standard level. If the yard is below standard we add the shortfall; if above, we take the excess off.",
+                                formula: "Requirement Share + Stock Adjustment",
+                                source: "Parameters (Standard and Available Yard Stock)"
+                            },
+                            business: {
+                                strategy: "Keeping the Yard Fresh",
+                                goal: "To slow down when the yard is full so cane does not dry, and speed up when it is empty so the mill does not stop.",
+                                risk: "High stock = drying and weight loss. Low stock = mill stoppage."
+                            }
+                        }}
+                    >
+                        <DetailRow label="Requirement Share" value={qty(data.requirementShare)} />
+                        <DetailRow label="Stock Adjustment" value={qty(data.stockAdjustment)} />
+                        <div className="h-px bg-slate-100 my-1" />
+                        <DetailRow label="Model Requirement" value={qty(data.modelRequirement)} isBold />
+                    </CalculationRow>
 
-            <CalculationRow 
-                stepNumber="3"
-                title="Subtract T+3 Forecast" 
-                icon={<Minus size={18} className="text-purple-700" />} 
-                color="bg-purple-100 text-purple-800"
-                viewMode={viewMode}
-                explanation={{
-                    technical: {
-                        logic: "Subtract the quantity of cane already expected to arrive on T+3 from previously placed indents (the pipeline).",
-                        formula: "Adjusted Requirement - Forecast (T+3)",
-                        source: "Past Indents & D-Weights"
-                    },
-                    business: {
-                        strategy: "Pipeline Visibility",
-                        goal: "To account for slips already in the farmers' hands that are scheduled to arrive on this specific day.",
-                        risk: "Double-ordering. If we ignore pending arrivals, we will invite too much cane and choke the yard."
-                    }
-                }}
-            >
-                <DetailRow label="Previous Result" value={Math.round(data.adjustedRequirement).toLocaleString()} />
-                <DetailRow label="Forecast (T+3)" value={Math.round(data.forecastT3).toLocaleString()} />
-                <div className="h-px bg-slate-100 my-1" />
-                <DetailRow label="Net Requirement" value={Math.round(data.netRequirement).toLocaleString()} isBold />
-            </CalculationRow>
-            
-            <CalculationRow 
-                stepNumber="4"
-                title="Adjust for Plant Overrun" 
-                icon={<Divide size={18} className="text-orange-700" />} 
-                color="bg-orange-100 text-orange-800"
-                viewMode={viewMode}
-                explanation={{
-                    technical: {
-                        logic: "Reduce the target to account for the historical trend of actual arrivals exceeding indented quantities.",
-                        formula: "Net Requirement / (1 + Overrun %)",
-                        source: "Historical Purchase vs Indent"
-                    },
-                    business: {
-                        strategy: "Behavioral Calibration",
-                        goal: "To adjust for the historical reality that actual arrivals often exceed the ordered quantity (e.g., farmers overloading carts).",
-                        risk: "If we order exactly 100 tons, we might receive 105 tons. We must under-order slightly to hit the target exactly."
-                    }
-                }}
-            >
-                <DetailRow label="Previous Result" value={Math.round(data.netRequirement).toLocaleString()} />
-                <DetailRow label="Plant Overrun" value={`${(data.overrunPercentage * 100).toFixed(2)}%`} />
-                <div className="h-px bg-slate-100 my-1" />
-                <DetailRow label="Target Arrival Qty" value={Math.round(data.targetArrival).toLocaleString()} isBold />
-            </CalculationRow>
-
-            <CalculationRow 
-                stepNumber="5"
-                title="Calculate Final Indent" 
-                icon={<Percent size={18} className="text-indigo-700" />} 
-                color="bg-indigo-100 text-indigo-800"
-                viewMode={viewMode}
-                explanation={{
-                    technical: {
-                        logic: "Determine the total order size needed today so that the D1 portion (which arrives on T+3) matches the Target Arrival.",
-                        formula: "Target Arrival / Center D1 Weight",
-                        source: "Maturity Analysis (D1)"
-                    },
-                    business: {
-                        strategy: "Grossing Up for Immediate Need",
-                        goal: "To issue enough total slips today to ensure the fraction that arrives instantly (D1) meets the immediate crushing need.",
-                        risk: "If we don't gross up, the immediate arrivals will fall short, and the mill will starve on T+3."
-                    }
-                }}
-            >
-                <DetailRow label="Target Arrival" value={Math.round(data.targetArrival).toLocaleString()} />
-                <DetailRow label="Center D1 Weight" value={`${(data.d1Weight * 100).toFixed(2)}%`} />
-            </CalculationRow>
+                    <CalculationRow
+                        stepNumber="3"
+                        title="Allow for Cane That Does Not Come"
+                        icon={<Divide size={18} className="text-indigo-700" />}
+                        color="bg-indigo-100 text-indigo-800"
+                        viewMode={viewMode}
+                        explanation={{
+                            technical: {
+                                logic: nowcast
+                                    ? "Divide by the share of an indent this centre is expected to deliver, read from how the last few indents are arriving."
+                                    : "Divide by the share of an indent this centre is expected to deliver, predicted from its recent delivery pattern.",
+                                formula: "Model Requirement ÷ Expected Delivery Rate",
+                                source: nowcast ? "Recent indents and receipts (nowcast)" : "Delivery-rate model"
+                            },
+                            business: {
+                                strategy: "Indent More Than We Crush",
+                                goal: "If farmers deliver 85% of what is indented, we indent 1 ÷ 0.85 = 118% of the need. The full need is indented every day; cane from earlier indents covers the following days.",
+                                risk: "Indenting only the need leaves the mill short, because not every slip turns into cane."
+                            }
+                        }}
+                    >
+                        <DetailRow label="Model Requirement" value={qty(Math.max(0, data.modelRequirement))} />
+                        <DetailRow label="Expected Delivery Rate" value={data.rate !== null ? pct(data.rate) : '—'} />
+                    </CalculationRow>
+                </>
+            )}
 
             {/* Final Result Card */}
             <div className="mt-8 flex flex-col lg:flex-row gap-6 items-center">
@@ -260,14 +246,18 @@ const CalculationFlow: React.FC<{ data: IndentCalculationBreakdownRow; viewMode:
                             <h4 className="font-bold text-lg text-green-900 uppercase tracking-widest mb-2">Final Recommendation</h4>
                             <p className="text-sm text-green-700 mb-4">Indent to be raised for <strong>{data.centreName}</strong> today</p>
                             <p className="text-4xl font-bold text-green-800 font-mono tracking-tight bg-white/50 px-6 py-2 rounded-lg backdrop-blur-sm">
-                                {data.finalIndent.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                {qty2(data.indent)}
                             </p>
-                            <p className="text-xs font-semibold text-green-600 mt-2">Qtls</p>
+                            <p className="text-xs font-semibold text-green-600 mt-2">Qtls · same as Model Recommended in the results table</p>
                         </div>
                     </div>
                 </div>
-                <div className="hidden lg:block lg:w-[350px] text-center text-slate-400 text-sm italic px-4">
-                    The process is complete. This value is ready to be communicated to the center.
+                <div className="lg:w-[350px] text-sm text-slate-500 px-4">
+                    <p className="font-semibold text-slate-600">Excel Model, for reference: {qty2(data.excelIndent)} qtl</p>
+                    <p className="mt-1 text-xs leading-relaxed">
+                        The old method: bonding share, plus stock adjustment, minus cane expected from earlier indents,
+                        ÷ (1 + overrun), ÷ D1 weight. For a grouped centre it is worked out for each member and added.
+                    </p>
                 </div>
             </div>
         </div>
@@ -275,19 +265,19 @@ const CalculationFlow: React.FC<{ data: IndentCalculationBreakdownRow; viewMode:
 };
 
 export const IndentCalculationBreakdown: React.FC<{ results: CalculationResults }> = ({ results }) => {
-    const { indentCalculationBreakdown } = results;
-    const [selectedCenterId, setSelectedCenterId] = useState(indentCalculationBreakdown.length > 0 ? indentCalculationBreakdown[0].centreId : '');
+    const steps = useMemo(() => modelSteps(results), [results]);
+    const [selectedCenterId, setSelectedCenterId] = useState(steps.length > 0 ? steps[0].centreId : '');
     const [viewMode, setViewMode] = useState<ViewMode>('technical');
 
     const allCenters = useMemo(() =>
-        indentCalculationBreakdown.map(c => ({ centreId: c.centreId, centreName: c.centreName }))
+        steps.map(c => ({ centreId: c.centreId, centreName: c.centreName }))
             .sort((a, b) => a.centreName.localeCompare(b.centreName)),
-        [indentCalculationBreakdown]
+        [steps]
     );
 
     const selectedData = useMemo(() =>
-        indentCalculationBreakdown.find(row => row.centreId === selectedCenterId),
-        [indentCalculationBreakdown, selectedCenterId]
+        steps.find(row => row.centreId === selectedCenterId),
+        [steps, selectedCenterId]
     );
 
     return (
@@ -328,7 +318,7 @@ export const IndentCalculationBreakdown: React.FC<{ results: CalculationResults 
             </div>
 
             {selectedData ? (
-                <CalculationFlow data={selectedData} viewMode={viewMode} />
+                <CalculationFlow data={selectedData} viewMode={viewMode} nowcast={results.maturityMethod === 'nowcast'} windDownTarget={results.windDownTarget} />
             ) : (
                 <div className="text-center p-12 text-slate-500 bg-slate-50 rounded-xl border border-dashed">
                     <Calculator size={48} className="mx-auto text-slate-300 mb-4" />
