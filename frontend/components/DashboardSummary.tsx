@@ -144,7 +144,7 @@ const Accuracy: React.FC<{
                                 <time dateTime={latest.deliveryDate}>{till}</time>
                                 <InfoTip title="Accuracy">
                                     <p>We issue the indent on <strong>T</strong> and schedule delivery for <strong>T+3</strong>.</p>
-                                    <p>{receivingFrom && <>Even though we started receiving cane on <strong>{day(receivingFrom)}</strong>, w</>}{!receivingFrom && 'W'}e calculate accuracy only for closed indents. Our first closed indent was for <strong>{day(first)}</strong> and our latest was for <strong>{day(latest.deliveryDate)}</strong>.</p>
+                                    <p>{receivingFrom && <>Even though we started receiving cane on <strong>{day(receivingFrom)}</strong>, w</>}{!receivingFrom && 'W'}e calculate accuracy only for closed indents. Our first closed indent was for <strong>{day(first)}</strong> and our last closed indent was for <strong>{day(latest.deliveryDate)}</strong>.</p>
                                     <table className="arrival-example-table">
                                         <thead><tr><th>Day</th><th>Meaning</th></tr></thead>
                                         <tbody>
@@ -298,22 +298,23 @@ const ModelPrediction: React.FC<{ run?: CalculationRun; onViewRun: (id: string) 
     );
 };
 
-const YesterdaysStatus: React.FC<{ delivery?: CompleteDeliveryDay; row?: ArrivalRow; status: string }> = ({ delivery, row, status }) => (
-    <section className="dashboard-panel dashboard-delivery dashboard-closed p-5 sm:p-6" aria-label="Yesterday’s Status">
+const LastClosedIndent: React.FC<{ delivery?: CompleteDeliveryDay; row?: ArrivalRow; status: string }> = ({ delivery, row, status }) => (
+    <section className="dashboard-panel dashboard-delivery dashboard-closed p-5 sm:p-6" aria-label="Last closed indent">
         <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
                 <IconChip icon={ClipboardCheck} tone="plant" />
                 <div>
                     <div className="dashboard-heading-text">
-                        <h2 className="dashboard-panel-title">Yesterday’s Status</h2>
-                        {delivery && <InfoTip title="Yesterday’s Status">
+                        <h2 className="dashboard-panel-title">Last Closed Indent</h2>
+                        {delivery && <InfoTip title="Last Closed Indent">
                             <div className="arrival-example">
-                                <p>The latest closed indent was due on <strong>{day(delivery.deliveryDate)}</strong>. We compare the cane received against it and the model’s expected receipts with that day’s requirement of <strong>{qtl(delivery.requirement)} Q</strong>.</p>
+                                <p>The last closed indent was due on <strong>{day(delivery.deliveryDate)}</strong>. We compare the cane received against it and the model’s expected receipts with that day’s requirement of <strong>{qtl(delivery.requirement)} Q</strong>.</p>
                                 <ReceivedTable delivery={delivery} row={row} model />
                                 <p>We accept cane up to three days after its due date.</p>
                             </div>
                         </InfoTip>}
                     </div>
+                    {delivery && <p className="indent-date">Delivery on <time dateTime={delivery.deliveryDate}>{day(delivery.deliveryDate)}</time></p>}
                 </div>
             </div>
             {delivery && <dl className="closed-required"><dt>Required</dt><dd>{qtl(delivery.requirement)} <small>Q</small></dd></dl>}
@@ -445,7 +446,7 @@ export const DashboardSummary: React.FC<Props> = ({
 
             <div className="dashboard-deliveries">
                 <ModelPrediction run={latestRun} onViewRun={onViewRun} />
-                <YesterdaysStatus delivery={latest} row={latestRow}
+                <LastClosedIndent delivery={latest} row={latestRow}
                     status={scoreError ? 'Could not load closed deliveries.' : score ? 'No closed deliveries yet.' : 'Loading closed deliveries…'} />
             </div>
 
