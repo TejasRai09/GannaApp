@@ -3,6 +3,8 @@ import { parseBusinessDay } from '../domain/operatingData';
 import { Router } from 'express';
 import { pool } from '../db';
 import { requireAuth, AuthRequest, requireRole } from '../middleware/authMiddleware';
+import { publishRunForecast } from '../services/publishForecast';
+import { auditFromReq } from '../services/auditLog';
 
 const router = Router();
 
@@ -57,7 +59,27 @@ router.post('/', requireAuth, requireRole('auditor'), async (req: AuthRequest, r
       [insertedId]
     );
 
-    res.json({ ok: true, run: rows[0] });
+    // Publish today's forecast to the Scorecard as part of saving it, so a
+    // missed click cannot leave a gap. A backdated or scenario run is not
+    // published (see publishRunForecast); the save itself never fails on this.
+    let published: string | null = null;
+    if (!inputs?.isScenario) {
+      try {
+        const outcome = await publishRunForecast(user.orgId, Number(insertedId), { replaceSameDay: true });
+        if (outcome.ok) {
+          published = outcome.deliveryDate;
+          if (outcome.status !== 'unchanged') {
+            void auditFromReq(req, 'forecast_published', {
+              entity: 'calculation', entityId: insertedId, detail: { deliveryDate: outcome.deliveryDate, automatic: true, status: outcome.status },
+            });
+          }
+        }
+      } catch (err) {
+        console.error('Automatic forecast publish failed:', err);
+      }
+    }
+
+    res.json({ ok: true, run: rows[0], published });
   } catch (err) {
     console.error('Error saving calculation run:', err);
     res.status(500).json({ ok: false, error: 'Failed to save calculation run' });

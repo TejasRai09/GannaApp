@@ -4,6 +4,7 @@ import { parseBusinessDay, parseQuintals } from '../domain/operatingData';
 import { Router } from 'express';
 import { pool } from '../db';
 import { auditFromReq } from '../services/auditLog';
+import { publishRunForecast } from '../services/publishForecast';
 import { requireAuth, AuthRequest, requireRole } from '../middleware/authMiddleware';
 
 const router = Router();
@@ -59,94 +60,12 @@ router.post('/predictions', requireAuth, requireRole('auditor'), async (req: Aut
     return res.status(400).json({ ok: false, error: 'A saved calculation is required.' });
   }
   try {
-    const connection = await pool.getConnection();
-    try {
-      await connection.beginTransaction();
-      await connection.query('SELECT id FROM organizations WHERE id=? FOR UPDATE', [user.orgId]);
-      const [[run]]: any = await connection.query(
-        `SELECT inputs_json, results_json, decision_snapshot IS NOT NULL AS archived
-           FROM calculation_runs WHERE id=? AND org_id=? FOR UPDATE`,
-        [runId, user.orgId],
-      );
-      if (!run || !run.archived) {
-        return res.status(404).json({ ok: false, error: 'Saved calculation and its archived inputs are required.' });
-      }
-      const inputs = JSON.parse(run.inputs_json);
-      const results = JSON.parse(run.results_json);
-      const lag = Number(inputs.deliveryLagDays ?? 3);
-      const decisionDay = new Date(inputs.currentDate);
-      if (inputs.isScenario || !Number.isInteger(lag) || lag < 0 || lag > 14 || !Number.isFinite(decisionDay.getTime())) {
-        return res.status(400).json({ ok: false, error: 'Only a dated operating run can be published.' });
-      }
-      const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
-      if (decisionDay.toISOString().slice(0, 10) !== today) {
-        return res.status(400).json({ ok: false, error: 'Only the current decision day can be published as an issued forecast.' });
-      }
-      decisionDay.setUTCDate(decisionDay.getUTCDate() + lag);
-      const deliveryDate = decisionDay.toISOString().slice(0, 10);
-      const [existing]: any = await connection.query(
-        'SELECT DISTINCT run_id FROM indent_ledger WHERE org_id=? AND delivery_date=? AND app_indent IS NOT NULL',
-        [user.orgId, deliveryDate],
-      );
-      if (existing.length) {
-        if (existing.length === 1 && Number(existing[0].run_id) === runId) {
-          return res.json({ ok: true, deliveryDate });
-        }
-        return res.status(409).json({ ok: false, error: 'A forecast is already published for this delivery date.' });
-      }
-      const rows = results.tableData;
-      if (!Array.isArray(rows) || !rows.length || rows.length > 500) {
-        return res.status(400).json({ ok: false, error: 'The saved calculation has no valid centre rows.' });
-      }
-      const codes = new Set<string>();
-      const values = rows.map((row: any) => {
-        const centre = String(row.centreId ?? '').trim();
-        const indent = num(row.indentToRaise);
-        const rate = num(row.mlMaturity);
-        const requirement = num(row.mlAdjusted ?? row.adjusted);
-        if (!centre || centre.length > 32 || codes.has(centre) || indent === null || indent < 0 || requirement === null) return null;
-        codes.add(centre);
-        return [user.orgId, deliveryDate, centre, String(row.centreName ?? '').slice(0, 255), row.isGate ? 1 : 0,
-          indent, indent === 0 ? 0 : rate !== null && rate > 0 ? indent * rate : null,
-          num(row.dWeightIndent), Math.max(0, requirement), num(row.forecastT3), num(row.d1Weight),
-          rate, num(row.weekOfSeason), runId, results.maturityMethod === 'nowcast' ? 'nowcast' : 'model'];
-      });
-      if (values.some(v => v === null)) {
-        return res.status(400).json({ ok: false, error: 'The saved calculation has invalid or duplicate centres.' });
-      }
-      const [[settings]]: any = await connection.query(
-        'SELECT max_daily_indent, max_gate_indent, max_centre_indent, max_yard_stock FROM org_settings WHERE org_id=?',
-        [user.orgId],
-      );
-      const gate = rows.filter((r: any) => r.isGate).reduce((sum: number, r: any) => sum + Number(r.indentToRaise), 0);
-      const centre = rows.filter((r: any) => !r.isGate).reduce((sum: number, r: any) => sum + Number(r.indentToRaise), 0);
-      const yard = Number(inputs.availableStockGate) + Number(inputs.availableStockCentre) + Number(results.totalForecastT3)
-        + rows.reduce((sum: number, r: any) => sum + Number(r.indentToRaise) * (num(r.mlMaturity) ?? 0), 0)
-        - Number(results.effectiveRequirement);
-      const checks = [[gate + centre, settings?.max_daily_indent], [gate, settings?.max_gate_indent],
-        [centre, settings?.max_centre_indent], [yard, settings?.max_yard_stock]];
-      if (checks.some(([actual, limit]) => Number(limit) > 0 && (!Number.isFinite(actual) || actual > Number(limit)))) {
-        return res.status(409).json({ ok: false, error: 'This forecast exceeds a current operating limit. Recalculate with the approved settings.' });
-      }
-      await connection.query(
-        `INSERT INTO indent_ledger
-           (org_id, delivery_date, centre_id, centre_name, is_gate, app_indent, app_expected_arrival,
-            excel_indent, requirement, forecast_t3, d1_weight, ml_maturity, week_of_season, run_id, method)
-         VALUES ?
-         ON DUPLICATE KEY UPDATE centre_name=VALUES(centre_name), is_gate=VALUES(is_gate),
-            app_indent=VALUES(app_indent), app_expected_arrival=VALUES(app_expected_arrival),
-            excel_indent=VALUES(excel_indent), requirement=VALUES(requirement), forecast_t3=VALUES(forecast_t3),
-            d1_weight=VALUES(d1_weight), ml_maturity=VALUES(ml_maturity), week_of_season=VALUES(week_of_season),
-            run_id=VALUES(run_id), method=VALUES(method)`,
-        [values],
-      );
-      await connection.commit();
-      void auditFromReq(req, 'forecast_published', { entity: 'calculation', entityId: runId, detail: { deliveryDate } });
-      return res.json({ ok: true, deliveryDate });
-    } finally {
-      await connection.rollback().catch(() => {});
-      connection.release();
+    const outcome = await publishRunForecast(user.orgId, runId);
+    if (!outcome.ok) return res.status(outcome.httpStatus).json({ ok: false, error: outcome.error });
+    if (outcome.status !== 'unchanged') {
+      void auditFromReq(req, 'forecast_published', { entity: 'calculation', entityId: runId, detail: { deliveryDate: outcome.deliveryDate } });
     }
+    return res.json({ ok: true, deliveryDate: outcome.deliveryDate });
   } catch (err) {
     console.error('POST /api/feedback/predictions:', err);
     return res.status(500).json({ ok: false, error: 'Failed to publish forecast.' });
