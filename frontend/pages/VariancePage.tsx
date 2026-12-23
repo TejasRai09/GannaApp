@@ -227,22 +227,22 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                         <section className="dashboard-panel scorecard-panel" aria-labelledby="scorecard-accuracy">
                             <div className="scorecard-panel-head">
                                 <span className="scorecard-panel-icon"><Target size={18} aria-hidden="true" /></span>
-                                <h2 id="scorecard-accuracy" className="dashboard-panel-title">Indent accuracy</h2>
+                                <h2 id="scorecard-accuracy" className="dashboard-panel-title">Accuracy</h2>
                             </div>
                             <div className="scorecard-accuracy-grid">
-                                {plantAcc !== null && <AccuracyCard icon={Factory} tone="plant" title="Plant Indent" accuracy={plantAcc} />}
-                                {appAcc !== null && <AccuracyCard icon={BrainCircuit} tone="model" title="Model Indent" accuracy={appAcc} />}
+                                {plantAcc !== null && <AccuracyCard icon={Factory} tone="plant" title="Plant Accuracy" accuracy={plantAcc} />}
+                                {appAcc !== null && <AccuracyCard icon={BrainCircuit} tone="model" title="Model Accuracy" accuracy={appAcc} />}
                             </div>
                         </section>
 
                         <section className="dashboard-panel scorecard-panel" aria-labelledby="scorecard-variance">
                             <div className="scorecard-panel-head">
                                 <span className="scorecard-panel-icon"><ChartLine size={18} aria-hidden="true" /></span>
-                                <h2 id="scorecard-variance" className="dashboard-panel-title">Daily variance</h2>
+                                <h2 id="scorecard-variance" className="dashboard-panel-title">Error % each day</h2>
                             </div>
                             <div className="dashboard-legend">
-                                <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.plant} />Plant Indent</span>
-                                <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.ml} dashed />Model Indent</span>
+                                <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.plant} />Plant <span aria-hidden="true">Δ%</span><span className="sr-only">variance percentage</span></span>
+                                <span className="inline-flex items-center gap-1.5"><LineKey color={SERIES.ml} dashed />Model <span aria-hidden="true">Δ%</span><span className="sr-only">variance percentage</span></span>
                             </div>
                             <DifferenceChart days={dailyVariance} qtl={fmt} dayLabel={shortDay} />
                         </section>
@@ -252,11 +252,11 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                         <div className="scorecard-panel-head">
                             <span className="scorecard-panel-icon"><CalendarDays size={18} aria-hidden="true" /></span>
                             <div>
-                                <h2 id="scorecard-days" className="dashboard-panel-title">Day by day</h2>
+                                <h2 id="scorecard-days" className="dashboard-panel-title">Date-wise Status</h2>
                                 <p>Through {shortDay(through)} · qtl</p>
                             </div>
                         </div>
-                        <DeliveryHistoryTable rows={closedDeliveries} label="Day by day delivery history" />
+                        <DeliveryHistoryTable rows={closedDeliveries} label="Date-wise Status" />
                     </section>
                 </>}
 
@@ -292,7 +292,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                         </div>
                         <div className="dashboard-table-scroll scorecard-scroll max-h-[420px]" tabIndex={0} role="region" aria-labelledby="scorecard-centres">
                             <table className="dashboard-table scorecard-table w-full text-sm text-left">
-                                <thead className="text-xs text-slate-600 uppercase bg-slate-50 sticky top-0 border-b">
+                                <thead className="text-xs text-slate-600 bg-slate-50 sticky top-0 border-b">
                                     <tr>
                                         <th className="px-3 py-2 font-semibold align-bottom">Centre</th>
                                         <DeliveryHead />

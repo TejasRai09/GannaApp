@@ -56,7 +56,7 @@ export const DeliveryHead: React.FC<{ skipDate?: boolean; example?: DeliveryFigu
         <th key={header} scope="col" className={`px-3 py-2.5 whitespace-nowrap font-semibold bg-slate-50 ${header === 'Date' ? 'text-left' : 'text-right'}`}>
             {header}
             {header === 'Expt. Receipt (Model)' && <> <InfoTip title={header}>
-                <p>Uses the model indent and observed arrival rates where available. Other receipts use the recorded weight.</p>
+                <p>Uses the model indent and maturity on the day where available. Other receipts use the recorded weight.</p>
             </InfoTip></>}
             {header === 'Plant Error %' && <> <ErrorTip model={false} example={example} /></>}
             {header === 'Model Error %' && <> <ErrorTip model example={example} /></>}

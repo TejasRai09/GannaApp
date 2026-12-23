@@ -37,8 +37,13 @@ const dayWithYear = (iso: string) => `${day(iso)} ${iso.slice(0, 4)}`;
 /** Signed share with two decimals and a true minus sign, as in "+3.91%" and "−3.08%". */
 const signedPct = (share: number) =>
     `${share > 0 ? '+' : share < 0 ? '−' : ''}${Math.abs(share * 100).toFixed(2)}%`;
-const dailyAccuracy = (received: number, required: number) =>
-    required > 0 ? 100 - Math.abs(received - required) / required * 100 : null;
+/** Indent issued on T, delivery due on T+3, last receipts accepted on T+6. */
+const DELIVERY_LAG = 3;
+const closingDay = (delivery: string) => shiftDeliveryDate(delivery, 3);
+const ClosedSchedule: React.FC<{ delivery: string }> = ({ delivery }) => <>
+    Scheduled for <time dateTime={delivery}>{day(delivery)}</time> <strong>(T+3)</strong>,
+    closed on <time dateTime={closingDay(delivery)}>{day(closingDay(delivery))}</time> <strong>(T+6)</strong>
+</>;
 
 const tones = {
     navy: 'bg-blue-100 text-[#003580]',
@@ -112,8 +117,7 @@ const AccuracyTile: React.FC<{
     </div>
 );
 
-const SeasonCalculation: React.FC<{ receipts: string; totalError: number; requirement: number; value: number }> = ({ receipts, totalError, requirement, value }) => <>
-    <p>Season to date, we add how far {receipts} were from the requirement on each closed indent.</p>
+const SeasonCalculation: React.FC<{ totalError: number; requirement: number; value: number }> = ({ totalError, requirement, value }) => <>
     <TipRows>
         <TipRow label="Total absolute error" value={`${preciseQtl(totalError)} Q`} />
         <TipRow label="Total requirement" value={`${preciseQtl(requirement)} Q`} />
@@ -122,13 +126,11 @@ const SeasonCalculation: React.FC<{ receipts: string; totalError: number; requir
 </>;
 
 const Accuracy: React.FC<{
-    totals: Scorecard['overall']; first: string; latest: CompleteDeliveryDay; latestRow?: ArrivalRow; receivingFrom?: string;
-}> = ({ totals, first, latest, latestRow, receivingFrom }) => {
+    totals: Scorecard['overall']; first: string; latest: CompleteDeliveryDay; receivingFrom?: string;
+}> = ({ totals, first, latest, receivingFrom }) => {
     const [open, setOpen] = useState(false);
     const plantAccuracy = fulfilmentPct(totals.plantAbsError, totals.requirement);
     const modelAccuracy = fulfilmentPct(totals.appAbsError, totals.requirement);
-    const plantDaily = dailyAccuracy(latest.arrived, latest.requirement);
-    const modelDaily = dailyAccuracy(latest.appArrived, latest.requirement);
     const till = `Till ${dayWithYear(latest.deliveryDate)}`;
     const scale = Math.max(totals.requirement, totals.arrived, totals.appArrived) * 1.2;
     const width = (value: number) => `${scale > 0 ? value / scale * 100 : 0}%`;
@@ -163,15 +165,9 @@ const Accuracy: React.FC<{
                     <AccuracyTile icon={Factory} label="Plant Accuracy" value={plantAccuracy}
                         leading={modelAccuracy === null || plantAccuracy > modelAccuracy}>
                         <div className="arrival-example">
-                            <p>For each closed indent, we add the cane received on its due date and up to 3 days after, and compare it with the requirement for that date.</p>
-                            <ReceivedTable delivery={latest} row={latestRow} />
-                            {plantDaily !== null && <>
-                                <div className="example-result">Daily accuracy <strong>{plantDaily.toFixed(1)}%</strong></div>
-                                <div className="example-math">100% − (|{qtl(latest.arrived)} − {qtl(latest.requirement)}| ÷ {qtl(latest.requirement)} × 100)</div>
-                            </>}
+                            <p>Accuracy is calculated as the summation of absolute differences of Receipts vs Requirement by plant across days up to the last closed indent of <strong>{day(latest.deliveryDate)} (T+3)</strong>, closed on <strong>{day(closingDay(latest.deliveryDate))} (T+6)</strong>.</p>
                             <div className="example-season">
-                                <SeasonCalculation receipts="our receipts (which are based on the plant’s indent)" totalError={totals.plantAbsError}
-                                    requirement={totals.requirement} value={plantAccuracy} />
+                                <SeasonCalculation totalError={totals.plantAbsError} requirement={totals.requirement} value={plantAccuracy} />
                             </div>
                         </div>
                     </AccuracyTile>
@@ -180,22 +176,9 @@ const Accuracy: React.FC<{
                     <AccuracyTile icon={BrainCircuit} label="Model Accuracy" value={modelAccuracy}
                         leading={plantAccuracy === null || modelAccuracy > plantAccuracy}>
                         <div className="arrival-example">
-                            <p>For each closed indent, we estimate the cane the model’s indent would have brought: each centre’s model indent at that centre’s actual arrival rate (receipt ÷ plant indent). We compare it with the requirement for that date.</p>
-                            <table>
-                                <caption>{day(latest.deliveryDate)} indent · Q</caption>
-                                <tbody>
-                                    {latest.appOrdered !== null && <tr><th>Model Indent</th><td>{qtl(latest.appOrdered)}</td></tr>}
-                                    <tr><th>Expt. Receipt (Model)</th><td>{qtl(latest.appArrived)}</td></tr>
-                                </tbody>
-                                <tfoot><tr><th>Required</th><td>{qtl(latest.requirement)}</td></tr></tfoot>
-                            </table>
-                            {modelDaily !== null && <>
-                                <div className="example-result">Daily accuracy <strong>{modelDaily.toFixed(1)}%</strong></div>
-                                <div className="example-math">100% − (|{qtl(latest.appArrived)} − {qtl(latest.requirement)}| ÷ {qtl(latest.requirement)} × 100)</div>
-                            </>}
+                            <p>Calculated similarly by comparing Expected Receipts (Model) vs Requirement.</p>
                             <div className="example-season">
-                                <SeasonCalculation receipts="our expected receipts (which are based on the model’s predicted indent)" totalError={totals.appAbsError}
-                                    requirement={totals.requirement} value={modelAccuracy} />
+                                <SeasonCalculation totalError={totals.appAbsError} requirement={totals.requirement} value={modelAccuracy} />
                             </div>
                         </div>
                     </AccuracyTile>
@@ -274,12 +257,7 @@ const ModelPrediction: React.FC<{ run?: CalculationRun; onViewRun: (id: string) 
                 <div className="indent-plan">
                     <dl className="indent-compare">
                         <div>
-                            <dt className="dashboard-heading-text">Predicted Indent
-                                {rows.length > 0 && <InfoTip title="Predicted Indent" onDark>
-                                    <p>Each centre’s order uses its share of the requirement and its estimated delivery rate.</p>
-                                    <p>Gate {qtl(gate)} Q + Centres {qtl(centres)} Q = <strong>{qtl(total)} Q</strong></p>
-                                </InfoTip>}
-                            </dt>
+                            <dt className="dashboard-heading-text">Predicted Indent</dt>
                             <dd>{qtl(total)} <small>Q</small></dd>
                         </div>
                         {Number.isFinite(required) && <div><dt>Requirement</dt><dd>{qtl(required!)} <small>Q</small></dd></div>}
@@ -308,13 +286,20 @@ const LastClosedIndent: React.FC<{ delivery?: CompleteDeliveryDay; row?: Arrival
                         <h2 className="dashboard-panel-title">Last Closed Indent</h2>
                         {delivery && <InfoTip title="Last Closed Indent">
                             <div className="arrival-example">
-                                <p>The last closed indent was due on <strong>{day(delivery.deliveryDate)}</strong>. We compare the cane received against it and the model’s expected receipts with that day’s requirement of <strong>{qtl(delivery.requirement)} Q</strong>.</p>
+                                <p>Details regarding the last closed indent pipeline.</p>
+                                <table className="arrival-example-table">
+                                    <thead><tr><th>Day</th><th>Description</th><th>Date</th></tr></thead>
+                                    <tbody>
+                                        <tr><th scope="row">T</th><td>We issue the indent.</td><td>{day(shiftDeliveryDate(delivery.deliveryDate, -DELIVERY_LAG))}</td></tr>
+                                        <tr><th scope="row">T+3</th><td>Cane delivery is due three days after issue.</td><td>{day(delivery.deliveryDate)}</td></tr>
+                                        <tr><th scope="row">T+6</th><td>We receive the final and closing delivery six days after issue.</td><td>{day(closingDay(delivery.deliveryDate))}</td></tr>
+                                    </tbody>
+                                </table>
                                 <ReceivedTable delivery={delivery} row={row} model />
-                                <p>We accept cane up to three days after its due date.</p>
                             </div>
                         </InfoTip>}
                     </div>
-                    {delivery && <p className="indent-date">Delivery on <time dateTime={delivery.deliveryDate}>{day(delivery.deliveryDate)}</time></p>}
+                    {delivery && <p className="indent-date"><ClosedSchedule delivery={delivery.deliveryDate} /></p>}
                 </div>
             </div>
             {delivery && <dl className="closed-required"><dt>Required</dt><dd>{qtl(delivery.requirement)} <small>Q</small></dd></dl>}
@@ -441,7 +426,7 @@ export const DashboardSummary: React.FC<Props> = ({
                 </>}
             </section>
 
-            {latest && totals && <Accuracy totals={totals} first={receiptDays[0].iso} latest={latest} latestRow={latestRow}
+            {latest && totals && <Accuracy totals={totals} first={receiptDays[0].iso} latest={latest}
                 receivingFrom={purchases?.from} />}
 
             <div className="dashboard-deliveries">
