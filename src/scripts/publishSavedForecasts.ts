@@ -31,7 +31,7 @@ async function main() {
   const [runs]: any = await pool.query(
     `SELECT id, name, JSON_UNQUOTE(JSON_EXTRACT(inputs_json, '$.currentDate')) AS decision_day,
             JSON_EXTRACT(inputs_json, '$.isScenario') AS scenario, UNIX_TIMESTAMP(created_at) AS saved_at,
-            JSON_EXTRACT(inputs_json, '$.deliveryLagDays') AS lag
+            JSON_EXTRACT(inputs_json, '$.deliveryLagDays') AS lag_days
        FROM calculation_runs
       WHERE org_id=? AND decision_snapshot IS NOT NULL
       ORDER BY created_at, id`,
@@ -44,7 +44,7 @@ async function main() {
     if (!Number.isFinite(day.getTime()) || String(run.scenario) === 'true') continue;
     const decision = day.toISOString().slice(0, 10);
     if (decision < from || decision > to || istDay(Number(run.saved_at)) !== decision) continue;
-    const lag = run.lag === null || run.lag === undefined ? 3 : Number(run.lag);
+    const lag = run.lag_days === null || run.lag_days === undefined ? 3 : Number(run.lag_days);
     if (!Number.isInteger(lag) || lag < 0 || lag > 14) continue;
     day.setUTCDate(day.getUTCDate() + lag);
     chosen.set(decision, { id: Number(run.id), name: String(run.name), delivery: day.toISOString().slice(0, 10) });
