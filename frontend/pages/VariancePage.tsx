@@ -253,7 +253,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                             <span className="scorecard-panel-icon"><CalendarDays size={18} aria-hidden="true" /></span>
                             <div>
                                 <h2 id="scorecard-days" className="dashboard-panel-title">Date-wise Status</h2>
-                                <p>Through {shortDay(through)} · qtl</p>
+                                <p>Through {shortDay(through)} · Q</p>
                             </div>
                         </div>
                         <DeliveryHistoryTable rows={closedDeliveries} label="Date-wise Status" />
@@ -268,7 +268,7 @@ export const VariancePage: React.FC<Props> = ({ onNavigate, onLogout, seasonStar
                                 <span className="scorecard-panel-icon"><MapPin size={18} aria-hidden="true" /></span>
                                 <div>
                                     <h2 id="scorecard-centres" className="dashboard-panel-title">By centre</h2>
-                                    <p>qtl</p>
+                                    <p>Q</p>
                                 </div>
                             </div>
                             <div className="scorecard-centre-actions">
