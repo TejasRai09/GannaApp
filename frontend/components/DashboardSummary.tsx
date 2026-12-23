@@ -132,6 +132,7 @@ const Accuracy: React.FC<{
     const plantAccuracy = fulfilmentPct(totals.plantAbsError, totals.requirement);
     const modelAccuracy = fulfilmentPct(totals.appAbsError, totals.requirement);
     const till = `Till ${dayWithYear(latest.deliveryDate)}`;
+    const yesterday = shiftDeliveryDate(toIsoDate(new Date()), -1);
     const scale = Math.max(totals.requirement, totals.arrived, totals.appArrived) * 1.2;
     const width = (value: number) => `${scale > 0 ? value / scale * 100 : 0}%`;
     return (
@@ -145,13 +146,23 @@ const Accuracy: React.FC<{
                             <span className="accuracy-through">
                                 <time dateTime={latest.deliveryDate}>{till}</time>
                                 <InfoTip title="Accuracy">
-                                    <p>We issue the indent on <strong>T</strong> and schedule delivery for <strong>T+3</strong>.</p>
-                                    <p>{receivingFrom && <>Even though we started receiving cane on <strong>{day(receivingFrom)}</strong>, w</>}{!receivingFrom && 'W'}e calculate accuracy only for closed indents. Our first closed indent was for <strong>{day(first)}</strong> and our last closed indent was for <strong>{day(latest.deliveryDate)}</strong>.</p>
+                                    <p>We issue the indent on <strong>T</strong> and schedule delivery for <strong>T+3</strong>. The indent closes on <strong>T+6</strong>: cane on an indent can keep arriving for up to three days after its due date, so only on T+6 do we have its final and closing delivery.</p>
+                                    <p>{receivingFrom && <>Even though we started receiving cane on <strong>{day(receivingFrom)}</strong>, w</>}{!receivingFrom && 'W'}e calculate accuracy only for closed indents. Our first closed indent was for <strong>{day(first)}</strong> and our last closed indent was for <strong>{day(latest.deliveryDate)}</strong>, closed on <strong>{day(closingDay(latest.deliveryDate))}</strong>.</p>
                                     <table className="arrival-example-table">
                                         <thead><tr><th>Day</th><th>Meaning</th></tr></thead>
                                         <tbody>
                                             <tr><th scope="row">T</th><td>Indent issued</td></tr>
                                             <tr><th scope="row">T+3</th><td>Delivery due three days later</td></tr>
+                                            <tr><th scope="row">T+6</th><td>Indent closed: final delivery received six days after issue</td></tr>
+                                        </tbody>
+                                    </table>
+                                    <p>Example: if T+6 is yesterday, <strong>{day(yesterday)}</strong>, the indent that closed was issued on {day(shiftDeliveryDate(yesterday, -6))} and due on {day(shiftDeliveryDate(yesterday, -3))}.</p>
+                                    <table className="arrival-example-table">
+                                        <thead><tr><th>Day</th><th>Description</th><th>Date</th></tr></thead>
+                                        <tbody>
+                                            <tr><th scope="row">T</th><td>We issue the indent.</td><td>{day(shiftDeliveryDate(yesterday, -6))}</td></tr>
+                                            <tr><th scope="row">T+3</th><td>Cane delivery is due three days after issue.</td><td>{day(shiftDeliveryDate(yesterday, -3))}</td></tr>
+                                            <tr><th scope="row">T+6</th><td>We receive the final and closing delivery six days after issue.</td><td>{day(yesterday)}</td></tr>
                                         </tbody>
                                     </table>
                                 </InfoTip>
